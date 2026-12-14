@@ -19,6 +19,13 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const preview = {
+  url: "https://colegottdank.com/cole-preview.png",
+  width: 1200,
+  height: 630,
+  alt: "Cole Gottdank, growth engineer at Mintlify, beside a phone playing a puppy riding a turtle.",
+};
+
 export const metadata: Metadata = {
   title: "Cole Gottdank",
   description: "I do growth engineering at Mintlify and build coding agents for fun. The video feed is here on purpose.",
@@ -27,6 +34,11 @@ export const metadata: Metadata = {
     title: "Cole Gottdank",
     description: "I do growth engineering at Mintlify and build coding agents for fun. The video feed is here on purpose.",
     type: "website",
+    images: [preview],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: [preview],
   },
   appleWebApp: {
     capable: true,

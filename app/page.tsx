@@ -1184,9 +1184,66 @@ const A = ({ href, children }: { href: string; children: React.ReactNode }) => (
 );
 
 function NatPortfolio() {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const clicks = useRef({ count: 0, last: 0 });
+  const [egg, setEgg] = useState<"chat" | "growth" | null>(null);
+
+  useEffect(() => {
+    if (!egg) return;
+    const timer = window.setTimeout(() => setEgg(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [egg]);
+
+  useEffect(() => {
+    let lastG = -Infinity;
+    function onKey(event: KeyboardEvent) {
+      if (event.repeat) return;
+      if (event.key === "Escape") setEgg(null);
+      if (event.key.toLowerCase() !== "g" || event.defaultPrevented || event.isComposing ||
+          event.metaKey || event.ctrlKey || event.altKey ||
+          (event.target instanceof HTMLElement && (event.target.isContentEditable ||
+            event.target.closest("input, textarea, select"))) ||
+          document.querySelector('dialog[open], [aria-modal="true"]') ||
+          !heading.current?.getClientRects().length) {
+        lastG = -Infinity;
+        return;
+      }
+      if (event.timeStamp - lastG < 650) {
+        setEgg("chat");
+        lastG = -Infinity;
+      } else lastG = event.timeStamp;
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function countClick() {
+    const now = performance.now();
+    const count = now - clicks.current.last < 900 ? clicks.current.count + 1 : 1;
+    clicks.current = { count: count % 5, last: now };
+    if (count === 5) setEgg("growth");
+  }
+
   return (
     <article className="portfolio">
-      <h1 className="font-bold mb-7">Cole Gottdank</h1>
+      {egg && (
+        <aside role="status" className="portfolio-egg">
+          {egg === "chat" ? <>
+            {[0, 1, 2].map(i => (
+              <div key={i} style={{ animationDelay: i * 230 + "ms" }}>
+                <strong>COLE</strong> What a save!
+              </div>
+            ))}
+            <div style={{ animationDelay: "800ms" }}>Chat disabled for 3 seconds.</div>
+          </> : <>
+            <strong>Achievement unlocked</strong>
+            <div>Five clicks. You’re in growth now.</div>
+          </>}
+        </aside>
+      )}
+      <h1 ref={heading} className="font-bold mb-7">
+        <button className="select-none touch-manipulation" onClick={countClick}>Cole Gottdank</button>
+      </h1>
 
       <p className="mb-3">Some things about me:</p>
       <ul className="list-disc mb-9">
@@ -1197,11 +1254,12 @@ function NatPortfolio() {
         <li>I made <A href="https://debateai.org">DebateAI</A>, <A href="https://dailyspud.colegottdank.com">Daily Spud</A>, Relay (my self-hosted version of Instinct), <A href="https://heyintern.ai">Hey Intern</A>, and this website.</li>
         <li>I&rsquo;m into 3D printing.</li>
         <li>I keep trying to get better at basketball. I keep getting injured.</li>
-        <li>Washed-up Rocket League Grand Champ.</li>
+        <li><button className="text-left touch-manipulation" onClick={() => setEgg("chat")}>Washed-up Rocket League Grand Champ.</button></li>
       </ul>
 
       <p className="mb-3">Where to find me:</p>
       <ul className="list-disc">
+        <li><a className="text-[#0000EE] underline" href="mailto:colegottdank@gmail.com">Email</a></li>
         <li><A href="https://github.com/colegottdank">GitHub</A></li>
         <li><A href="https://x.com/coleywoleyyy">Twitter</A></li>
         <li><A href="https://linkedin.com/in/colegottdank">LinkedIn</A></li>

@@ -361,3 +361,25 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 @keyframes show-buffer { from { opacity: 0; } to { opacity: 1; } }
 .buffering { animation: show-buffer 120ms 300ms both; }
 .app-screen button:active { transition-duration: 80ms; }
+
+.portfolio-egg {
+  position: fixed;
+  z-index: 60;
+  right: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  max-width: calc(100vw - 40px);
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: #101014;
+  color: white;
+  box-shadow: 3px 3px var(--tiktok-red);
+  font: 14px/1.6 system-ui, sans-serif;
+  pointer-events: none;
+}
+.portfolio-egg strong { color: var(--tiktok-cyan); }
+@media (prefers-reduced-motion: no-preference) {
+  .portfolio-egg > div { animation: quick-chat 160ms ease-out backwards; }
+  @keyframes quick-chat {
+    from { opacity: 0; transform: translateY(6px); }
+  }
+}
