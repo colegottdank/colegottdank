@@ -70,9 +70,9 @@ for (let seed = 1; seed <= 100; seed++) {
   assert.deepEqual([...rows.slice(0, 10), ...rank().slice(10)], rows);
 }
 assert.deepEqual(orderPool(pool, seeded(42), mood, signals, true), first);
-console.log("feed ranking checks passed");
 
 const viewed = { ...signals, viewed: new Set([gag.id]) };
 const signedIn = orderPool(catalog, seeded(42), mood, viewed);
 assert.equal(signedIn[0].id, stunt.id, "pick an unseen highlight before a watched one");
 assert.equal(new Set(signedIn).size, catalog.length);
+console.log("feed ranking checks passed");

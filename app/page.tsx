@@ -739,6 +739,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
                     src={video.url}
                     videoId={video.id}
                     isActive={index === currentIndex}
+                    covered={covered}
                     isPaused={covered || !!isPaused[video.id]}
                     muted={muted}
                     playbackRate={playbackRate}
@@ -762,7 +763,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
                 <div className="absolute bottom-0 inset-x-0 h-[185px] bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
 
                 {highlight && index === currentIndex && activeTab === "foryou" && (
-                  <div className="clip-title" style={{ animationPlayState: covered || isPaused[video.id] ? "paused" : "running" }}>
+                  <div className="clip-title" hidden={covered} style={{ animationPlayState: covered || isPaused[video.id] ? "paused" : "running" }}>
                     {highlight[1]}
                   </div>
                 )}
@@ -1191,7 +1192,7 @@ function NatPortfolio() {
       <ul className="list-disc mb-9">
         <li>I learned to code at 14 writing Minecraft plugins.</li>
         <li>I went from engineering to go-to-market. Now I do growth engineering at <A href="https://mintlify.com">Mintlify</A>.</li>
-        <li>Before that, I helped take <A href="https://helicone.ai">Helicone</A> from zero to roughly $3.5M in run rate.</li>
+        <li>Before that, I helped take <A href="https://helicone.ai">Helicone</A> from zero to roughly <span className="whitespace-nowrap">$3.5M in run rate.</span></li>
         <li>I live in coding agents. Building them is half the fun, so I&rsquo;ve written a bunch from scratch.</li>
         <li>I made <A href="https://debateai.org">DebateAI</A>, <A href="https://dailyspud.colegottdank.com">Daily Spud</A>, Relay, <A href="https://heyintern.ai">Hey Intern</A>, and this website.</li>
         <li>I&rsquo;m into 3D printing.</li>

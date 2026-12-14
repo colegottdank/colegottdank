@@ -8,6 +8,7 @@ interface VideoPlayerProps {
   videoId: number;
   isActive: boolean;
   isPaused: boolean;
+  covered?: boolean;
   muted: boolean;
   playbackRate?: number;
   loop?: boolean;
@@ -25,6 +26,7 @@ export function VideoPlayer({
   src,
   isActive,
   isPaused,
+  covered = false,
   muted,
   playbackRate = 1,
   loop = true,
@@ -124,7 +126,7 @@ export function VideoPlayer({
       />
       
       {/* Play/Pause Overlay */}
-      {(isPaused || blocked) && !hasError && (
+      {(isPaused || blocked) && !covered && !hasError && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/30 pointer-events-none">
           <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center">
             <Play className="w-8 h-8 text-white fill-white ml-1" />
