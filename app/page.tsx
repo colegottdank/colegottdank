@@ -1194,7 +1194,7 @@ function NatPortfolio() {
         <li>I went from engineering to go-to-market. Now I do growth engineering at <A href="https://mintlify.com">Mintlify</A>.</li>
         <li>Before that, I helped take <A href="https://helicone.ai">Helicone</A> from zero to roughly <span className="whitespace-nowrap">$3.5M in run rate.</span></li>
         <li>I live in coding agents. Building them is half the fun, so I&rsquo;ve written a bunch from scratch.</li>
-        <li>I made <A href="https://debateai.org">DebateAI</A>, <A href="https://dailyspud.colegottdank.com">Daily Spud</A>, Relay, <A href="https://heyintern.ai">Hey Intern</A>, and this website.</li>
+        <li>I made <A href="https://debateai.org">DebateAI</A>, <A href="https://dailyspud.colegottdank.com">Daily Spud</A>, Relay (my self-hosted version of Instinct), <A href="https://heyintern.ai">Hey Intern</A>, and this website.</li>
         <li>I&rsquo;m into 3D printing.</li>
         <li>I keep trying to get better at basketball. I keep getting injured.</li>
         <li>Washed-up Rocket League Grand Champ.</li>
