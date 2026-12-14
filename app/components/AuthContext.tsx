@@ -1,21 +1,20 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useCallback, useRef, ReactNode } from "react";
 import { auth as authApi, User } from "@/lib/api-client";
 import { AuthModal } from "./AuthModal";
+import { AnimatePresence } from "framer-motion";
 
+type Tab = "login" | "signup";
 interface AuthContextValue {
   modalOpen: boolean;
   user: User | null;
   loading: boolean;
-  /** Replace the cached viewer (after login/signup/profile edit). */
   setUser: (u: User | null) => void;
-  login: (username: string, password: string) => Promise<void>;
-  signup: (username: string, name: string, password: string, turnstileToken?: string) => Promise<void>;
   logout: () => Promise<void>;
-  /** Returns true if authed. If not, opens the auth modal and returns false. */
-  requireAuth: () => boolean;
-  openAuth: (tab?: "login" | "signup") => void;
+  requireAuth: (resume?: () => void) => boolean;
+  openAuth: (tab?: Tab) => void;
+  sheet: ReactNode;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -23,68 +22,63 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [modalTab, setModalTab] = useState<"login" | "signup">("login");
+  const [tab, setTab] = useState<Tab | null>(null);
+  const pending = useRef<(() => void) | undefined>(undefined);
+  const trigger = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let alive = true;
-    authApi
-      .me()
-      .then((r) => {
-        if (alive) setUser(r.user);
-      })
-      .catch(() => {
-        if (alive) setUser(null);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const login = useCallback(async (username: string, password: string) => {
-    const { user } = await authApi.login({ username, password });
-    setUser(user);
-    setModalOpen(false);
-  }, []);
-
-  const signup = useCallback(async (username: string, name: string, password: string, turnstileToken?: string) => {
-    const { user } = await authApi.signup({ username, name, password, turnstileToken });
-    setUser(user);
-    setModalOpen(false);
+    authApi.me().then(r => {
+      if (!alive) return;
+      setUser(current => current ?? r.user);
+      if (r.user && pending.current) {
+        const resume = pending.current;
+        pending.current = undefined;
+        setTab(null);
+        resume();
+      }
+    }).catch(() => {}).finally(() => {
+      if (alive) setLoading(false);
+    });
+    return () => { alive = false; };
   }, []);
 
   const logout = useCallback(async () => {
-    await authApi.logout().catch(() => {});
+    await authApi.logout();
     setUser(null);
   }, []);
 
-  const openAuth = useCallback((tab: "login" | "signup" = "login") => {
-    setModalTab(tab);
-    setModalOpen(true);
+  const openAuth = useCallback((initial: Tab = "login", resume?: () => void) => {
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    pending.current = resume ?? (() => {});
+    setTab(initial);
   }, []);
 
-  const requireAuth = useCallback(() => {
+  const requireAuth = useCallback((resume?: () => void) => {
     if (user) return true;
-    setModalTab("login");
-    setModalOpen(true);
+    openAuth("login", resume);
     return false;
-  }, [user]);
+  }, [user, openAuth]);
+
+  function close(viewer?: User) {
+    const resume = pending.current;
+    pending.current = undefined;
+    setTab(null);
+    if (viewer) {
+      setUser(viewer);
+      resume?.();
+    }
+  }
+
+  const sheet = (
+    <AnimatePresence onExitComplete={() => trigger.current?.focus({ preventScroll: true })}>
+      {tab && <AuthModal key="auth" initialTab={tab} onClose={() => close()} onSuccess={close} />}
+    </AnimatePresence>
+  );
 
   return (
-    <AuthContext.Provider
-      value={{ user, modalOpen, loading, setUser, login, signup, logout, requireAuth, openAuth }}
-    >
+    <AuthContext.Provider value={{ user, modalOpen: !!tab, loading, setUser, logout, requireAuth, openAuth, sheet }}>
       {children}
-      <AuthModal
-        isOpen={modalOpen}
-        initialTab={modalTab}
-        onClose={() => setModalOpen(false)}
-        onLogin={login}
-        onSignup={signup}
-      />
     </AuthContext.Provider>
   );
 }

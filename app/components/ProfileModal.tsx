@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { X, MoreHorizontal, UserPlus, UserCheck, Grid3X3, Heart, Bookmark, Trash2 } from "lucide-react";
 import { users as usersApi, videos as videosApi, User, Video, ProfileTab, ApiError } from "@/lib/api-client";
 import { useAuth } from "./AuthContext";
+import { useViewing } from "./ViewingContext";
 import { VideoPlayer } from "./VideoPlayer";
 import { EditProfileModal } from "./EditProfileModal";
 import { PrivacySettingsModal } from "./PrivacySettingsModal";
@@ -13,6 +14,7 @@ import { toast } from "./Toast";
 
 interface ProfileModalProps {
   username: string | null;
+  onFollowChange?: (username: string, following: boolean) => void;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -23,15 +25,17 @@ const formatNumber = (num: number) => {
   return num.toString();
 };
 
-export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
-  const { user: me, setUser: setMe } = useAuth();
+export function ProfileModal({ username, isOpen, onClose, onFollowChange }: ProfileModalProps) {
+  const { user: me, setUser: setMe, requireAuth, logout } = useAuth();
   const [profile, setProfile] = useState<User | null>(null);
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [activeTab, setActiveTab] = useState<ProfileTab>("videos");
   const [tabVideos, setTabVideos] = useState<Record<ProfileTab, Video[] | undefined>>({ videos: undefined, liked: undefined, saved: undefined });
   const [tabLoading, setTabLoading] = useState(false);
+  const { remember, mutedCreators, toggleCreator } = useViewing();
   const [playing, setPlaying] = useState<Video | null>(null);
+  const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
@@ -55,7 +59,7 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
         if (e instanceof ApiError && e.status === 404) setNotFound(true);
       })
       .finally(() => setLoading(false));
-  }, [username, isOpen]);
+  }, [username, isOpen, me?.id]);
 
   // Lazy-load each tab's grid.
   const loadTab = useCallback(
@@ -77,14 +81,14 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
 
   const handleFollowToggle = () => {
     if (!profile) return;
-    if (!me) return; // page-level require-auth normally gates this; guard anyway
+    if (!requireAuth()) return;
     const wasFollowing = !!profile.me?.following;
     setProfile((p) =>
       p ? { ...p, me: { following: !wasFollowing }, followers: p.followers + (wasFollowing ? -1 : 1) } : p
     );
     const call = wasFollowing ? usersApi.unfollow(profile.username) : usersApi.follow(profile.username);
     call
-      .then((r) => setProfile((p) => (p ? { ...p, followers: r.followers } : p)))
+      .then((r) => { onFollowChange?.(profile.username, !wasFollowing); setProfile((p) => (p ? { ...p, followers: r.followers } : p)); })
       .catch(() => {
         setProfile((p) =>
           p ? { ...p, me: { following: wasFollowing }, followers: p.followers + (wasFollowing ? 1 : -1) } : p
@@ -110,7 +114,7 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
     return (
       <div className="absolute inset-0 bg-[#0f0f0f] z-50 flex flex-col">
         <div className="flex items-center gap-3 p-4 border-b border-white/10">
-          <button onClick={onClose} className="text-white/60 hover:text-white"><X className="w-6 h-6" /></button>
+          <button aria-label="Close profile" onClick={onClose} className="text-white/60 hover:text-white"><X className="w-6 h-6" /></button>
         </div>
         <div className="flex-1 flex items-center justify-center">
           <div className="w-8 h-8 border-[3px] border-white/20 border-t-white rounded-full animate-spin" />
@@ -123,7 +127,7 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
     return (
       <div className="absolute inset-0 bg-[#0f0f0f] z-50 flex flex-col">
         <div className="flex items-center gap-3 p-4 border-b border-white/10">
-          <button onClick={onClose} className="text-white/60 hover:text-white"><X className="w-6 h-6" /></button>
+          <button aria-label="Close profile" onClick={onClose} className="text-white/60 hover:text-white"><X className="w-6 h-6" /></button>
         </div>
         <div className="flex-1 flex flex-col items-center justify-center text-center px-8">
           <p className="text-white font-semibold mb-1">User not found</p>
@@ -166,7 +170,7 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
         {list.map((video) => (
           <button
             key={video.id}
-            onClick={() => setPlaying(video)}
+            aria-label={`Play ${video.caption}`} onClick={() => { remember(video); setPlaying(video); }}
             className="aspect-[3/4] bg-gray-800 relative group cursor-pointer overflow-hidden"
           >
             {video.thumbUrl ? (
@@ -187,12 +191,12 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
 
   return (
     <div className="absolute inset-0 bg-black/95 z-50 flex items-end animate-in slide-in-from-bottom duration-300">
-      <div className="w-full h-full bg-[#0f0f0f] flex flex-col">
+      <div className="w-full h-full bg-[#0f0f0f] flex flex-col overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-white/10 bg-[#0f0f0f]">
-          <div className="flex items-center gap-3">
-            <button onClick={onClose} className="text-white/60 hover:text-white transition-colors"><X className="w-6 h-6" /></button>
-            <span className="text-white font-semibold text-lg">{profile.name}</span>
+          <div className="flex min-w-0 items-center gap-3">
+            <button aria-label="Close profile" onClick={onClose} className="text-white/60 hover:text-white transition-colors"><X className="w-6 h-6" /></button>
+            <span className="text-white font-semibold text-lg truncate">{profile.name}</span>
             {profile.verified && (
               <div className="w-4 h-4 bg-[#20d5ec] rounded-full flex items-center justify-center">
                 <svg className="w-2.5 h-2.5 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
@@ -200,7 +204,7 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
             )}
           </div>
           {!isCurrentUser && (
-            <button onClick={() => setShowMoreOptions(true)} className="text-white/60 hover:text-white transition-colors"><MoreHorizontal className="w-6 h-6" /></button>
+            <button aria-label="Profile options" onClick={() => setShowMoreOptions(true)} className="text-white/60 hover:text-white transition-colors"><MoreHorizontal className="w-6 h-6" /></button>
           )}
         </div>
 
@@ -231,7 +235,7 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
               <button onClick={() => setShowEditProfile(true)} className="bg-white/10 text-white px-6 py-2 rounded-md font-medium text-sm hover:bg-white/20 transition-colors">
                 Edit profile
               </button>
-              <button onClick={() => setShowMoreOptions(true)} className="bg-white/10 text-white px-3 py-2 rounded-md font-medium text-sm hover:bg-white/20 transition-colors">
+              <button aria-label="Profile options" onClick={() => setShowMoreOptions(true)} className="bg-white/10 text-white px-3 py-2 rounded-md font-medium text-sm hover:bg-white/20 transition-colors">
                 <MoreHorizontal className="w-4 h-4" />
               </button>
             </div>
@@ -270,7 +274,7 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto bg-[#0f0f0f] scroll-smooth">
+        <div className="flex-1 min-h-32 overflow-y-auto bg-[#0f0f0f] scroll-smooth">
           <div className="p-2 pb-20 min-h-full">
             {activeTab === "videos" && <VideoGrid list={grid} emptyIcon={<Grid3X3 className="w-12 h-12 mx-auto opacity-50" />} emptyText="No videos yet" />}
             {activeTab === "liked" && <VideoGrid list={grid} emptyIcon={<Heart className="w-12 h-12 mx-auto opacity-50" />} emptyText="Videos liked will appear here" />}
@@ -282,26 +286,26 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
         {playing && (
           <div className="absolute inset-0 bg-black z-[60] flex flex-col animate-in fade-in duration-200">
             <div className="flex items-center justify-between p-4">
-              <button onClick={() => setPlaying(null)} className="text-white/80 hover:text-white"><X className="w-6 h-6" /></button>
+              <button aria-label="Close video" onClick={() => { setPaused(false); setPlaying(null); }} className="text-white/80 hover:text-white"><X className="w-6 h-6" /></button>
               {isCurrentUser && (
                 <button onClick={() => handleDeleteVideo(playing)} className="text-red-400 hover:text-red-300 flex items-center gap-1 text-sm">
                   <Trash2 className="w-4 h-4" /> Delete
                 </button>
               )}
             </div>
-            <div className="flex-1 relative" onClick={() => setMuted((m) => !m)}>
+            <div className="flex-1 min-h-0 relative">
               <VideoPlayer
-                src={playing.url}
+                poster={playing.thumbUrl} src={playing.url}
                 videoId={playing.id}
                 isActive
-                isPaused={false}
+                isPaused={paused}
                 muted={muted}
                 loop
-                onTogglePause={() => {}}
+                onTogglePause={() => setPaused(p => !p)}
                 onToggleMute={() => setMuted((m) => !m)}
               />
             </div>
-            <div className="p-4 text-white">
+            <div className="p-4 text-white max-h-[24%] overflow-y-auto break-words">
               <p className="text-sm">{playing.caption}</p>
             </div>
           </div>
@@ -326,13 +330,24 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
               <div className="divide-y divide-white/10">
                 {isCurrentUser ? (
                   <>
-                    <button onClick={() => { setShowMoreOptions(false); setShowPrivacySettings(true); }} className="w-full px-4 py-4 text-white text-left hover:bg-white/5 transition-colors">Privacy settings</button>
+                    <button onClick={() => { setShowMoreOptions(false); setShowPrivacySettings(true); }} className="w-full px-4 py-4 text-white text-left hover:bg-white/5 transition-colors">Viewing settings</button>
+                    <button onClick={async () => {
+                      try { await logout(); window.location.reload(); }
+                      catch { toast.error("Couldn’t log out. Try again."); }
+                    }} className="w-full p-4 text-[#ff6480] text-left">Log out</button>
                     <button onClick={() => { setShowMoreOptions(false); setShowWatchHistory(true); }} className="w-full px-4 py-4 text-white text-left hover:bg-white/5 transition-colors">Watch history</button>
                   </>
                 ) : (
                   <>
                     <button onClick={() => { setShowMoreOptions(false); setShowReportModal(true); }} className="w-full px-4 py-4 text-white text-left hover:bg-white/5 transition-colors">Report</button>
-                    <button onClick={() => { toast.success(`Blocked @${profile.username}`); setShowMoreOptions(false); }} className="w-full px-4 py-4 text-white text-left hover:bg-white/5 transition-colors">Block</button>
+                    <button onClick={() => {
+                      if (!requireAuth()) return;
+                      toggleCreator(profile.username);
+                      setShowMoreOptions(false);
+                      onClose();
+                    }} className="w-full p-4 text-white text-left hover:bg-white/5">
+                      {mutedCreators.includes(profile.username) ? "Show in feeds" : "Hide from feeds until reload"}
+                    </button>
                   </>
                 )}
                 <button onClick={() => setShowMoreOptions(false)} className="w-full px-4 py-4 text-white/60 text-left hover:bg-white/5 transition-colors">Cancel</button>
@@ -342,8 +357,8 @@ export function ProfileModal({ username, isOpen, onClose }: ProfileModalProps) {
         )}
 
         <PrivacySettingsModal isOpen={showPrivacySettings} onClose={() => setShowPrivacySettings(false)} />
-        <WatchHistoryModal isOpen={showWatchHistory} onClose={() => setShowWatchHistory(false)} />
-        <ReportModal isOpen={showReportModal} onClose={() => setShowReportModal(false)} targetType="user" targetId={profile.username} targetName={profile.name} />
+        <WatchHistoryModal isOpen={showWatchHistory} onClose={() => setShowWatchHistory(false)} onPlay={setPlaying} />
+        <ReportModal key={String(showReportModal)} isOpen={showReportModal} onClose={() => setShowReportModal(false)} targetType="user" targetId={profile.username} targetName={profile.name} />
       </div>
     </div>
   );

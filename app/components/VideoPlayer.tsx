@@ -51,15 +51,22 @@ export function VideoPlayer({
     if (!video) return;
 
     let cancelled = false;
-    if (!isActive || isPaused) {
-      video.pause();
-      if (!isActive) video.currentTime = 0;
-    } else {
-      video.play().catch(error => {
-        if (!cancelled && error.name === "NotAllowedError") setBlocked(true);
-      });
-    }
-    return () => { cancelled = true; };
+    const sync = () => {
+      if (!isActive || isPaused || document.hidden) {
+        video.pause();
+        if (!isActive) video.currentTime = 0;
+      } else {
+        video.play().catch(error => {
+          if (!cancelled && error.name === "NotAllowedError") setBlocked(true);
+        });
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [isActive, isPaused, src, attempt, muted]);
 
   // Handle playback rate changes
@@ -148,7 +155,7 @@ export function VideoPlayer({
 
       {/* Loading State */}
       {isLoading && !blocked && !isPaused && isActive && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/50">
+        <div className="buffering absolute inset-0 flex items-center justify-center pointer-events-none">
           <div className="w-12 h-12 border-4 border-white/20 border-t-[#fe2c55] rounded-full animate-spin" />
         </div>
       )}

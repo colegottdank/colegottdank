@@ -49,8 +49,9 @@ export function LongPressMenu({
     onClose();
   };
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(shareUrl(video.id));
+  const handleCopyLink = async () => {
+    try { await navigator.clipboard.writeText(shareUrl(video.id)); }
+    catch { toast.error("Couldn’t copy the link"); return; }
     toast.success("Link copied to clipboard");
     onClose();
   };
@@ -134,7 +135,7 @@ export function LongPressMenu({
             {/* Like */}
             <button 
               onClick={() => { onLike(); onClose(); }}
-              className="w-full px-4 py-4 flex items-center gap-4 hover:bg-white/5 transition-colors"
+              className="w-full px-4 py-2 flex items-center gap-4 hover:bg-white/5 transition-colors"
             >
               <div className={`w-10 h-10 rounded-full flex items-center justify-center ${isLiked ? 'bg-[#fe2c55]/20' : 'bg-white/10'}`}>
                 <Heart className={`w-5 h-5 ${isLiked ? 'text-[#fe2c55] fill-[#fe2c55]' : 'text-white'}`} />
@@ -145,7 +146,7 @@ export function LongPressMenu({
             {/* Save */}
             <button 
               onClick={() => { onSave(); onClose(); }}
-              className="w-full px-4 py-4 flex items-center gap-4 hover:bg-white/5 transition-colors"
+              className="w-full px-4 py-2 flex items-center gap-4 hover:bg-white/5 transition-colors"
             >
               <div className={`w-10 h-10 rounded-full flex items-center justify-center ${isSaved ? 'bg-[#fe2c55]/20' : 'bg-white/10'}`}>
                 <Bookmark className={`w-5 h-5 ${isSaved ? 'text-[#fe2c55] fill-[#fe2c55]' : 'text-white'}`} />
@@ -156,7 +157,7 @@ export function LongPressMenu({
             {/* Share */}
             <button 
               onClick={() => { onShare(); onClose(); }}
-              className="w-full px-4 py-4 flex items-center gap-4 hover:bg-white/5 transition-colors"
+              className="w-full px-4 py-2 flex items-center gap-4 hover:bg-white/5 transition-colors"
             >
               <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center">
                 <Share2 className="w-5 h-5 text-white" />
@@ -167,7 +168,7 @@ export function LongPressMenu({
             {/* Playback Speed */}
             <button 
               onClick={() => setShowSpeedOptions(true)}
-              className="w-full px-4 py-4 flex items-center gap-4 hover:bg-white/5 transition-colors"
+              className="w-full px-4 py-2 flex items-center gap-4 hover:bg-white/5 transition-colors"
             >
               <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center">
                 <Gauge className="w-5 h-5 text-white" />
@@ -181,7 +182,7 @@ export function LongPressMenu({
             {/* Copy Link */}
             <button 
               onClick={handleCopyLink}
-              className="w-full px-4 py-4 flex items-center gap-4 hover:bg-white/5 transition-colors"
+              className="w-full px-4 py-2 flex items-center gap-4 hover:bg-white/5 transition-colors"
             >
               <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center">
                 <Link2 className="w-5 h-5 text-white" />
@@ -192,7 +193,7 @@ export function LongPressMenu({
             {/* Not Interested */}
             <button 
               onClick={handleNotInterested}
-              className="w-full px-4 py-4 flex items-center gap-4 hover:bg-white/5 transition-colors"
+              className="w-full px-4 py-2 flex items-center gap-4 hover:bg-white/5 transition-colors"
             >
               <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center">
                 <EyeOff className="w-5 h-5 text-white" />
@@ -203,7 +204,7 @@ export function LongPressMenu({
             {/* Report */}
             <button 
               onClick={() => { onReport(); onClose(); }}
-              className="w-full px-4 py-4 flex items-center gap-4 hover:bg-white/5 transition-colors"
+              className="w-full px-4 py-2 flex items-center gap-4 hover:bg-white/5 transition-colors"
             >
               <div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center">
                 <Flag className="w-5 h-5 text-red-400" />

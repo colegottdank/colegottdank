@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-/** Public site key, baked at build time. Empty -> widget not rendered, server skips the check. */
-export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
+// The public widget belongs to these two production hosts. Local previews
+// can provide their own public site key. The verification secret stays server-side.
+const production = typeof window !== "undefined" &&
+  ["colegottdank.com", "www.colegottdank.com"].includes(window.location.hostname);
+export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ||
+  (production ? "0x4AAAAAAEifr6tq5K2J8TKZ" : "");
 
 type TurnstileApi = {
   render: (el: HTMLElement, opts: Record<string, unknown>) => string;
@@ -27,7 +31,11 @@ function loadScript(): Promise<void> {
       s.src = SCRIPT_SRC;
       s.async = true;
       s.onload = () => resolve();
-      s.onerror = () => reject(new Error("turnstile script failed"));
+      s.onerror = () => {
+        delete window.__turnstileLoading;
+        s.remove();
+        reject(new Error("turnstile script failed"));
+      };
       document.head.appendChild(s);
     });
   }
@@ -39,6 +47,8 @@ function loadScript(): Promise<void> {
  * it expires / errors). `resetKey` changes force a re-challenge.
  */
 export function Turnstile({ onToken, resetKey = 0 }: { onToken: (t: string | null) => void; resetKey?: number }) {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const idRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
@@ -55,13 +65,13 @@ export function Turnstile({ onToken, resetKey = 0 }: { onToken: (t: string | nul
         idRef.current = window.turnstile.render(ref.current, {
           sitekey: TURNSTILE_SITE_KEY,
           theme: "dark",
-          size: "flexible",
-          callback: (t: string) => onTokenRef.current(t),
+          size: ref.current.clientWidth < 300 ? "compact" : "flexible",
+          callback: (t: string) => { if (!cancelled) { setFailed(false); onTokenRef.current(t); } },
           "expired-callback": () => onTokenRef.current(null),
-          "error-callback": () => onTokenRef.current(null),
+          "error-callback": () => { if (!cancelled) { onTokenRef.current(null); setFailed(true); } },
         });
       })
-      .catch(() => onTokenRef.current(null));
+      .catch(() => { if (!cancelled) { onTokenRef.current(null); setFailed(true); } });
     return () => {
       cancelled = true;
       if (idRef.current && window.turnstile) {
@@ -69,7 +79,7 @@ export function Turnstile({ onToken, resetKey = 0 }: { onToken: (t: string | nul
       }
       idRef.current = null;
     };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     if (resetKey && idRef.current && window.turnstile) {
@@ -79,5 +89,13 @@ export function Turnstile({ onToken, resetKey = 0 }: { onToken: (t: string | nul
   }, [resetKey]);
 
   if (!TURNSTILE_SITE_KEY) return null;
-  return <div ref={ref} className="min-h-[65px]" />;
+  return (
+    <>
+      <div ref={ref} className="min-h-[65px] flex justify-center" />
+      {failed && <button type="button" className="text-sm underline" onClick={() => {
+        setFailed(false);
+        setAttempt(n => n + 1);
+      }}>Retry bot check</button>}
+    </>
+  );
 }

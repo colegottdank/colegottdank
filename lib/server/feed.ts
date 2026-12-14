@@ -1,3 +1,4 @@
+import { highlights } from "../highlights.ts";
 import type { Env } from "./context";
 import type { UserRow, VideoRow } from "./db";
 
@@ -201,48 +202,42 @@ export function orderPool(
     order = diversify(merged);
   }
 
-  return guest ? guestOpening(order, rand) : order;
+  return mixHighlights(order, rand, guest, signals);
 }
 
-// Short, silent-friendly visual jokes from the public seed catalog. Use the
-// full object key so the same numeric ID in a different database can't match.
-const sightGags = new Set([
-  "videos/283/puppy-rides-a-turtle.mp4",
-  "videos/283/puppy-on-a-chicken.mp4",
-  "videos/283/cat-in-sunglasses.mp4",
-  "videos/283/dog-in-sunglasses.mp4",
-  "videos/283/shiba-shower-cap.mp4",
-  "videos/283/free-kisses-frenchie.mp4",
-  "videos/283/parrot-meets-the-mirror.mp4",
-]);
-const stunts = new Set([
-  "videos/6/gta-mega-ramp-launch.mp4",
-  "videos/24/gta-stunt-race-mayhem.mp4",
-  "videos/285/card-domino-library.mp4",
-  "videos/22/flambe-pan-fireball.mp4",
-  "videos/291/parkour-sky-ladder-tianmen.mp4",
-]);
-
-function guestOpening(order: CandidateRow[], rand: () => number) {
-  // Promote, never insert extra rows. Run before pagination and keep
-  // the rest of the seeded shuffle, including its early evergreen pick.
-  const gags = order.filter(row => sightGags.has(row.r2_key));
-  const cuts = order.filter(row => stunts.has(row.r2_key));
-  if (!gags.length || !cuts.length) return order;
-  const pick = (rows: CandidateRow[]) => rows[Math.floor(rand() * rows.length)];
-  const first = pick(gags);
-  const second = pick(cuts);
-  const rest = order.filter(row => row !== first && row !== second);
-  const opening = rand() < 0.75 ? [first, second] : [second, first];
-  // Keep the first few swipes distinct even if the shuffle picked more pets.
-  const creators = new Set(opening.map(row => row.user_id));
-  for (const row of rest) {
-    if (creators.has(row.user_id)) continue;
-    opening.push(row);
-    creators.add(row.user_id);
-    if (opening.length === 4) break;
+// Interleave fast portrait clips with ranked discovery picks. Choose from
+// the existing order so follows and engagement still influence the mix.
+// Avoid putting the same creator or subject in adjacent slots.
+function mixHighlights(order: CandidateRow[], rand: () => number, guest: boolean, signals: Signals) {
+  const picks = order.filter(row => highlights[row.r2_key] && !signals.viewed.has(row.id));
+  if (!picks.length) return order;
+  const result: CandidateRow[] = [];
+  const used = new Set<number>();
+  let cursor = 0;
+  const comedyFirst = rand() < 0.75;
+  for (let slot = 0; slot < order.length; slot++) {
+    const last = result.at(-1);
+    const lastTopic = last && highlights[last.r2_key]?.[0];
+    const fresh = (row: CandidateRow) => !used.has(row.id) && row.user_id !== last?.user_id &&
+      (!lastTopic || highlights[row.r2_key]?.[0] !== lastTopic);
+    let chosen: CandidateRow | undefined;
+    if (guest && slot < 2) {
+      const comedy = slot === 0 ? comedyFirst : !comedyFirst;
+      const choices = picks.filter(row => fresh(row) && (highlights[row.r2_key][0] === "comedy") === comedy);
+      if (choices.length) chosen = choices[Math.floor(rand() * choices.length)];
+    }
+    if (!chosen && (slot < 2 || slot % 3 === 0)) chosen = picks.find(fresh);
+    while (cursor < order.length && used.has(order[cursor].id)) cursor++;
+    if (!chosen) {
+      const nearby = order.slice(cursor, cursor + 12);
+      const recent = result.slice(-3);
+      chosen = nearby.find(row => fresh(row) && !recent.some(r => r.user_id === row.user_id))
+        ?? nearby.find(fresh) ?? order[cursor];
+    }
+    used.add(chosen.id);
+    result.push(chosen);
   }
-  return diversify([...opening, ...rest.filter(row => !opening.includes(row))]);
+  return diversify(result);
 }
 
 /** Stable pass that defers items to keep same-creator runs <= MAX_CREATOR_RUN. */
@@ -295,6 +290,8 @@ export async function scoredForYou(
       (julianday('now') - julianday(v.created_at)) * 24.0 AS age_hours
       FROM videos v
       WHERE v.status = 'live' AND v.visibility = 'public'
+        -- This legacy seed is 288x640 despite its name. Preserve direct links.
+        AND v.r2_key <> 'videos/27/subway-surfers-hd.mp4'
         ${viewer ? "AND v.user_id != ?" : ""}
     ), candidate_ids AS (
       SELECT id FROM (

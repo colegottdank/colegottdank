@@ -1,179 +1,140 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { X } from "lucide-react";
-import { ApiError } from "@/lib/api-client";
+import { useState, useEffect, useRef } from "react";
+import { Eye, EyeOff, X } from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
+import { ApiError, auth, type User } from "@/lib/api-client";
 import { Turnstile, TURNSTILE_SITE_KEY } from "./Turnstile";
 
 interface AuthModalProps {
-  isOpen: boolean;
-  initialTab?: "login" | "signup";
+  initialTab: "login" | "signup";
   onClose: () => void;
-  onLogin: (username: string, password: string) => Promise<void>;
-  onSignup: (username: string, name: string, password: string, turnstileToken?: string) => Promise<void>;
+  onSuccess: (viewer: User) => void;
 }
 
-const USERNAME_RE = /^[a-z0-9_.]{3,24}$/;
-
-export function AuthModal({ isOpen, initialTab = "login", onLogin, onSignup, onClose }: AuthModalProps) {
-  const [tab, setTab] = useState<"login" | "signup">(initialTab);
+export function AuthModal({ initialTab, onSuccess, onClose }: AuthModalProps) {
+  const [signup, setSignup] = useState(initialTab === "signup");
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [visible, setVisible] = useState(false);
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileReset, setTurnstileReset] = useState(0);
+  const [token, setToken] = useState<string | null>(null);
+  const [reset, setReset] = useState(0);
+  const panel = useRef<HTMLDivElement>(null);
+  const reduce = useReducedMotion();
+  const title = signup ? "Sign up" : "Log in";
 
   useEffect(() => {
-    if (isOpen) {
-      setTab(initialTab);
-      setError(null);
-    }
-  }, [isOpen, initialTab]);
+    panel.current?.focus({ preventScroll: true });
+  }, []);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const el = panel.current;
+    if (!viewport || !el) return;
+    const adjust = () => {
+      if (el.closest(".phone")) return;
+      const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      el.style.marginBottom = inset + "px";
+      el.style.maxHeight = Math.max(140, viewport.height - 12) + "px";
+      if (document.activeElement instanceof HTMLInputElement && el.contains(document.activeElement)) {
+        document.activeElement.scrollIntoView({ block: "nearest" });
+      }
+    };
+    viewport.addEventListener("resize", adjust);
+    return () => viewport.removeEventListener("resize", adjust);
+  }, []);
 
-  const switchTab = (t: "login" | "signup") => {
-    setTab(t);
-    setError(null);
-  };
-
-  const handleSubmit = async () => {
-    setError(null);
-    const u = username.trim().toLowerCase();
-    if (!USERNAME_RE.test(u)) {
-      setError("Username must be 3-24 chars: lowercase letters, numbers, _ or .");
-      return;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const handle = username.trim().replace(/^@/, "").toLowerCase();
+    if (!handle || !password) return setError("Enter your username and password.");
+    if (signup) {
+      if (!/^[a-z0-9_.]{3,24}$/.test(handle)) return setError("Use 3–24 letters, numbers, dots or underscores for your username.");
+      if (!name.trim()) return setError("Add a display name.");
+      if (password.length < 8) return setError("Use at least 8 characters for your password.");
+      if (TURNSTILE_SITE_KEY && !token) return setError("Complete the bot check first.");
     }
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
-      return;
-    }
-    if (tab === "signup" && !name.trim()) {
-      setError("Add a display name.");
-      return;
-    }
-    if (tab === "signup" && TURNSTILE_SITE_KEY && !turnstileToken) {
-      setError("Complete the bot check first.");
-      return;
-    }
+    setError("");
     setBusy(true);
     try {
-      if (tab === "login") {
-        await onLogin(u, password);
-      } else {
-        await onSignup(u, name.trim(), password, turnstileToken ?? undefined);
-      }
-      setUsername("");
-      setName("");
-      setPassword("");
-    } catch (e) {
-      if (e instanceof ApiError) {
-        if (e.status === 401) setError("Wrong username or password.");
-        else if (e.status === 403) setError("This account is banned.");
-        else setError(e.reason || e.message);
-      } else {
-        setError("Something went wrong. Try again.");
-      }
-      // Turnstile tokens are single-use; get a fresh one for the retry.
-      if (tab === "signup") setTurnstileReset((n) => n + 1);
-    } finally {
+      const result = signup
+        ? await auth.signup({ username: handle, name: name.trim(), password, turnstileToken: token ?? undefined })
+        : await auth.login({ username: handle, password });
+      onSuccess(result.user);
+    } catch (err) {
+      setError(err instanceof ApiError
+        ? err.status === 401 ? "Wrong username or password." : err.reason || err.message
+        : "Couldn’t connect. Try again.");
+      if (signup) { setToken(null); setReset(n => n + 1); }
       setBusy(false);
     }
-  };
+  }
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-200">
-      <div className="w-full max-w-[360px] bg-[#1a1a1a] rounded-2xl overflow-hidden shadow-2xl animate-in slide-in-from-bottom-4 duration-300">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-white/10">
-          <span className="text-white font-semibold text-lg">
-            {tab === "login" ? "Log in" : "Sign up"}
-          </span>
-          <button onClick={onClose} className="text-white/60 hover:text-white transition-colors">
-            <X className="w-6 h-6" />
-          </button>
+    <motion.div className="auth-layer absolute inset-0 z-[200] flex items-end bg-black/55"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      transition={{ duration: reduce ? 0 : 0.15 }}
+      onClick={e => { if (!busy && e.target === e.currentTarget) onClose(); }}>
+      <motion.div ref={panel} tabIndex={-1} role="dialog" aria-labelledby="auth-title"
+        className="auth-sheet w-full max-h-full overflow-y-auto overscroll-contain rounded-t-[24px] bg-[#151517] text-white outline-none"
+        initial={{ y: reduce ? 0 : "100%" }} animate={{ y: 0 }} exit={{ y: reduce ? 0 : "100%" }}
+        transition={{ duration: reduce ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
+        onKeyDown={e => {
+          if (e.key === "Escape" && !busy) onClose();
+          if (e.key !== "Tab") return;
+          const controls = e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled,iframe");
+          const first = controls[0], last = controls[controls.length - 1];
+          if (e.shiftKey && (e.target === first || e.target === panel.current)) {
+            e.preventDefault(); last?.focus();
+          } else if (!e.shiftKey && e.target === last) {
+            e.preventDefault(); first?.focus();
+          }
+        }}>
+        <div className="sticky top-0 z-10 flex justify-end bg-[#151517] px-2 pt-2">
+          <button aria-label="Close" disabled={busy} onClick={onClose} className="grid size-10 place-items-center rounded-full hover:bg-white/10"><X size={22}/></button>
         </div>
-
-        {/* Tabs */}
-        <div className="flex border-b border-white/10">
-          {(["login", "signup"] as const).map((t) => (
-            <button
-              key={t}
-              onClick={() => switchTab(t)}
-              className={`flex-1 py-3 text-sm font-medium transition-colors relative ${
-                tab === t ? "text-white" : "text-white/50"
-              }`}
-            >
-              {t === "login" ? "Log in" : "Sign up"}
-              {tab === t && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#fe2c55]" />}
-            </button>
-          ))}
-        </div>
-
-        {/* Form */}
-        <div className="p-5 space-y-3">
-          <input
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoCapitalize="none"
-            autoCorrect="off"
-            placeholder="username"
-            className="w-full bg-white/10 rounded-lg px-4 py-3 text-white text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#fe2c55]/50"
-          />
-          {tab === "signup" && (
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="display name"
-              className="w-full bg-white/10 rounded-lg px-4 py-3 text-white text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#fe2c55]/50"
-            />
-          )}
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !busy) handleSubmit();
-            }}
-            placeholder="password"
-            className="w-full bg-white/10 rounded-lg px-4 py-3 text-white text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#fe2c55]/50"
-          />
-
-          {tab === "signup" && <Turnstile onToken={setTurnstileToken} resetKey={turnstileReset} />}
-
-          {error && <p className="text-[#fe2c55] text-xs px-1">{error}</p>}
-
-          <button
-            onClick={handleSubmit}
-            disabled={busy}
-            className="w-full bg-[#fe2c55] text-white py-3 rounded-lg font-semibold text-sm hover:bg-[#fe2c55]/90 transition-colors disabled:opacity-50"
-          >
-            {busy ? "..." : tab === "login" ? "Log in" : "Sign up"}
-          </button>
-
-          <p className="text-white/40 text-xs text-center pt-1">
-            {tab === "login" ? (
-              <>
-                No account?{" "}
-                <button onClick={() => switchTab("signup")} className="text-white/70 hover:text-white">
-                  Sign up
-                </button>
-              </>
-            ) : (
-              <>
-                Already have one?{" "}
-                <button onClick={() => switchTab("login")} className="text-white/70 hover:text-white">
-                  Log in
-                </button>
-              </>
-            )}
+        <form onSubmit={submit} className="mx-auto max-w-[420px] px-5 pb-6" aria-busy={busy}>
+          <h2 id="auth-title" className="text-center font-bold text-[26px] tracking-tight">{signup ? "Create an account" : "Welcome back"}</h2>
+          <p className="text-center text-[14px] leading-5 text-white/65 mt-1 mb-6">
+            {signup ? "Pick a name for your profile." : "Like, comment and save videos."}
           </p>
+          <fieldset disabled={busy} className="space-y-3">
+            <label>Username
+              <input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} name="username"
+                value={username} onChange={e => setUsername(e.target.value)} placeholder="@username" />
+            </label>
+            {signup && <label>Display name
+              <input autoComplete="nickname" name="name" maxLength={60} value={name} onChange={e => setName(e.target.value)} placeholder="Your name" />
+            </label>}
+            <label htmlFor="account-password">Password</label>
+            <div className="relative -mt-2!">
+              <input id="account-password" name="password" autoComplete={signup ? "new-password" : "current-password"}
+                type={visible ? "text" : "password"} value={password} maxLength={256}
+                onChange={e => setPassword(e.target.value)} placeholder={signup ? "8 or more characters" : "Password"} />
+              <button type="button" className="absolute right-0 bottom-0 grid size-12 place-items-center text-white/70"
+                aria-label={visible ? "Hide password" : "Show password"} onClick={() => setVisible(v => !v)}>
+                {visible ? <EyeOff size={19}/> : <Eye size={19}/>}
+              </button>
+            </div>
+            {signup && <Turnstile onToken={setToken} resetKey={reset} />}
+            {error && <p role="alert" className="text-sm text-[#ff839b]">{error}</p>}
+            <button type="submit" className="mt-2 w-full rounded-lg bg-[#fe2c55] py-3 font-bold active:scale-[.98] transition disabled:opacity-60">
+              {busy ? (signup ? "Creating account…" : "Logging in…") : title}
+            </button>
+          </fieldset>
+        </form>
+        <div className="border-t border-white/10 text-center text-sm pt-3">
+          {signup ? "Already have an account?" : "Don’t have an account?"}{" "}
+          <button disabled={busy} className="py-2 font-bold text-[#ff5272]" onClick={() => {
+            setSignup(!signup); setError(""); setVisible(false); setPassword(""); setToken(null);
+            panel.current?.scrollTo({ top: 0 });
+          }}>{signup ? "Log in" : "Sign up"}</button>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

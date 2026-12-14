@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { X, Play, Hash, TrendingUp } from "lucide-react";
 import { discover as discoverApi, videos as videosApi, Video, DiscoverSort } from "@/lib/api-client";
+import { useViewing } from "./ViewingContext";
 import { VideoPlayer } from "./VideoPlayer";
 
 interface HashtagPageProps {
@@ -21,7 +22,9 @@ export function HashtagPage({ hashtag, isOpen, onClose }: HashtagPageProps) {
   const [videos, setVideos] = useState<Video[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<DiscoverSort>("top");
+  const { remember } = useViewing();
   const [playing, setPlaying] = useState<Video | null>(null);
+  const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
 
   // Reset to Top whenever a new hashtag opens.
@@ -44,6 +47,7 @@ export function HashtagPage({ hashtag, isOpen, onClose }: HashtagPageProps) {
 
   const playVideo = (video: Video) => {
     videosApi.view(video.id);
+    remember(video);
     setPlaying(video);
   };
 
@@ -125,21 +129,21 @@ export function HashtagPage({ hashtag, isOpen, onClose }: HashtagPageProps) {
       {playing && (
         <div className="absolute inset-0 bg-black z-[60] flex flex-col animate-in fade-in duration-200">
           <div className="flex items-center justify-between p-4">
-            <button onClick={() => setPlaying(null)} className="text-white/80 hover:text-white"><X className="w-6 h-6" /></button>
+            <button aria-label="Close video" onClick={() => { setPaused(false); setPlaying(null); }} className="text-white/80 hover:text-white"><X className="w-6 h-6" /></button>
           </div>
-          <div className="flex-1 relative" onClick={() => setMuted((m) => !m)}>
+          <div className="flex-1 min-h-0 relative">
             <VideoPlayer
-              src={playing.url}
+              poster={playing.thumbUrl} src={playing.url}
               videoId={playing.id}
               isActive
-              isPaused={false}
+              isPaused={paused}
               muted={muted}
               loop
-              onTogglePause={() => {}}
+              onTogglePause={() => setPaused(p => !p)}
               onToggleMute={() => setMuted((m) => !m)}
             />
           </div>
-          <div className="p-4 text-white">
+          <div className="p-4 text-white max-h-[24%] overflow-y-auto break-words">
             <p className="text-sm font-semibold">@{playing.user.username}</p>
             <p className="text-sm text-white/80">{playing.caption}</p>
           </div>

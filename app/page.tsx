@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { highlights } from "@/lib/highlights";
 import { Volume2, VolumeX } from "lucide-react";
 import { VideoPlayer } from "./components/VideoPlayer";
 import { CommentsModal } from "./components/CommentsModal";
@@ -10,11 +11,10 @@ import { InboxModal } from "./components/InboxModal";
 import { CreateModal } from "./components/CreateModal";
 import { SoundPage } from "./components/SoundPage";
 import { HashtagPage } from "./components/HashtagPage";
-import { PrivacySettingsModal } from "./components/PrivacySettingsModal";
-import { WatchHistoryModal } from "./components/WatchHistoryModal";
 import { ToastContainer, toast } from "./components/Toast";
 import { LongPressMenu } from "./components/LongPressMenu";
 import { ReportModal } from "./components/ReportModal";
+import { useViewing, ViewingProvider } from "./components/ViewingContext";
 import { useAuth } from "./components/AuthContext";
 import {
   feed as feedApi,
@@ -166,9 +166,9 @@ const emptyFeed = (): FeedState => ({ videos: [], cursor: null, hasMore: true, l
 const PAGE = 10;
 
 function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; aboutOpen: boolean; onOpenAbout: () => void }) {
-  const { user, modalOpen, requireAuth } = useAuth();
+  const { user, modalOpen, requireAuth, sheet } = useAuth();
 
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [requestedIndex, setCurrentIndex] = useState(0);
   const [activeTab, setActiveTab] = useState<"foryou" | "following">("foryou");
   const [activeNavTab, setActiveNavTab] = useState<"home" | "discover" | "inbox" | "me">("home");
   const [muted, setMuted] = useState(() => {
@@ -188,8 +188,6 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
   const [showSoundPage, setShowSoundPage] = useState(false);
   const [currentSoundName, setCurrentSoundName] = useState<string>("");
   const [floatingHearts, setFloatingHearts] = useState<Array<{ id: number; x: number; y: number }>>([]);
-  const [showPrivacySettings, setShowPrivacySettings] = useState(false);
-  const [showWatchHistory, setShowWatchHistory] = useState(false);
   const [showLongPressMenu, setShowLongPressMenu] = useState(false);
   const [longPressVideo, setLongPressVideo] = useState<Video | null>(null);
   const [showReport, setShowReport] = useState(false);
@@ -214,9 +212,12 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
 
   const activeFeed = activeTab === "foryou" ? foryou : followingFeed;
   const covered = aboutOpen || modalOpen || showDiscover || showInbox || showMe || !!showProfile ||
-    showCreate || showSoundPage || showHashtagPage || showWatchHistory || showPrivacySettings ||
+    showCreate || showSoundPage || showHashtagPage ||
     showLongPressMenu || showReport || showShare || showComments;
-  const videos = activeFeed.videos;
+  const { remember, mutedCreators } = useViewing();
+  const videos = useMemo(() => activeFeed.videos.filter(v => !mutedCreators.includes(v.user.username)),
+    [activeFeed.videos, mutedCreators]);
+  const currentIndex = Math.max(0, Math.min(requestedIndex, videos.length - 1));
   const currentVideo = videos[currentIndex];
 
   useEffect(() => {
@@ -326,6 +327,17 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
     [foryou.videos, followingFeed.videos]
   );
 
+  // Sign-in can happen midway through a guest page. Hydrate each visible
+  // clip once without losing scroll position or replacing newer optimistic state.
+  useEffect(() => {
+    if (!user || !currentVideo || currentVideo.me) return;
+    let active = true;
+    videosApi.get(currentVideo.id).then(({ video }) => {
+      if (active && video.me) mapVideo(video.id, v => v.me ? v : video);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [user, currentVideo, mapVideo]);
+
   /* ---------- view counting (once per video per session) ---------- */
   useEffect(() => {
     const v = videos[currentIndex];
@@ -334,6 +346,21 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
       videosApi.view(v.id);
     }
   }, [currentIndex, videos, covered]);
+
+  // Re-align the visible row when a creator is hidden or restored.
+  useEffect(() => {
+    const feed = scrollContainerRef.current;
+    if (!feed) return;
+    feed.scrollTo({ top: currentIndex * feed.clientHeight, behavior: "instant" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mutedCreators]);
+
+  useEffect(() => {
+    const v = videos[currentIndex];
+    if (!v || !user || covered) return;
+    const timer = setTimeout(() => remember(v), 800);
+    return () => clearTimeout(timer);
+  }, [currentIndex, videos, user, covered, remember]);
 
   const scrollToVideo = (index: number) => {
     if (scrollContainerRef.current) {
@@ -491,8 +518,19 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
       });
   };
 
+  const syncFollow = (username: string, following: boolean) => {
+    mapVideosByUser(username, x => ({
+      ...x, me: { liked: !!x.me?.liked, saved: !!x.me?.saved, following },
+    }));
+    if (activeTab === "following" && !following) {
+      setFollowingFeed(feed => ({ ...feed, videos: feed.videos.filter(v => v.user.username !== username) }));
+      setCurrentIndex(0);
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    } else setFollowingFeed(emptyFeed());
+  };
+
   const handleQuickFollow = (username: string) => {
-    if (!requireAuth()) return;
+    if (!requireAuth() || user?.username === username) return;
     const v = foryou.videos.find((x) => x.user.username === username) || followingFeed.videos.find((x) => x.user.username === username);
     const wasFollowing = !!v?.me?.following;
     mapVideosByUser(username, (x) => ({
@@ -501,7 +539,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
     }));
     const call = wasFollowing ? usersApi.unfollow(username) : usersApi.follow(username);
     call
-      .then(() => toast.success(wasFollowing ? `Unfollowed @${username}` : `Following @${username}`))
+      .then(() => { syncFollow(username, !wasFollowing); toast.success(wasFollowing ? `Unfollowed @${username}` : `Following @${username}`); })
       .catch(() => {
         mapVideosByUser(username, (x) => ({
           ...x,
@@ -512,14 +550,17 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
   };
 
   /* ---------- share (real URLs) ---------- */
-  const handleShare = (platform: string, videoId?: number) => {
+  const handleShare = async (platform: string, videoId?: number) => {
     const vid = videoId ? findVideo(videoId) : currentVideo;
     if (!vid) return;
     const url = shareUrl(vid.id);
     const text = `Check out this video by @${vid.user.username}!`;
     switch (platform) {
       case "copy":
-        navigator.clipboard.writeText(url);
+      case "instagram":
+        try { await navigator.clipboard.writeText(url); }
+        catch { toast.error("Couldn’t copy the link"); return; }
+        if (platform === "instagram") toast.info("Link copied — paste it in Instagram to share");
         setCopiedLink(true);
         setTimeout(() => setCopiedLink(false), 2000);
         break;
@@ -535,12 +576,6 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
       case "telegram":
         window.open(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`, "_blank");
         break;
-      case "instagram":
-        navigator.clipboard.writeText(url);
-        setCopiedLink(true);
-        setTimeout(() => setCopiedLink(false), 2000);
-        toast.info("Link copied — paste it in Instagram to share");
-        break;
     }
   };
 
@@ -550,11 +585,16 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
   const closeRootOverlays = () => { setShowDiscover(false); setShowInbox(false); setShowMe(false); };
   const goHome = () => {
     closeRootOverlays();
+    if (activeNavTab !== "home") { setActiveNavTab("home"); return; }
     setActiveNavTab("home");
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
     setCurrentIndex(0);
   };
-  const openCreate = () => { if (requireAuth()) setShowCreate(true); };
+  const [selectedSound, setSelectedSound] = useState("");
+  const openCreate = (sound = "") => {
+    const start = () => { setSelectedSound(sound); setShowCreate(true); };
+    if (requireAuth(start)) start();
+  };
   const openDiscover = () => {
     if (activeNavTab === "discover") { goHome(); return; }
     setShowInbox(false); setShowMe(false);
@@ -563,22 +603,38 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
   };
   const openInbox = () => {
     if (activeNavTab === "inbox") { goHome(); return; }
-    if (!requireAuth()) return;
-    setShowDiscover(false); setShowMe(false);
-    setActiveNavTab("inbox");
-    setShowInbox(true);
+    const show = () => {
+      setShowDiscover(false); setShowMe(false);
+      setActiveNavTab("inbox");
+      setShowInbox(true);
+    };
+    if (requireAuth(show)) show();
   };
   const openMe = () => {
     if (activeNavTab === "me") { goHome(); return; }
-    if (!requireAuth()) return;
-    setShowDiscover(false); setShowInbox(false);
-    setActiveNavTab("me");
-    setShowMe(true);
+    const show = () => {
+      setShowDiscover(false); setShowInbox(false);
+      setActiveNavTab("me");
+      setShowMe(true);
+    };
+    if (requireAuth(show)) show();
   };
 
   /* ---------- keyboard shortcuts ---------- */
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !modalOpen && !aboutOpen && !e.defaultPrevented) {
+        if (showReport) setShowReport(false);
+        else if (showLongPressMenu) setShowLongPressMenu(false);
+        else if (showShare) setShowShare(false);
+        else if (showComments) setShowComments(false);
+        else if (showProfile) setShowProfile(null);
+        else if (showHashtagPage) setShowHashtagPage(false);
+        else if (showSoundPage) setShowSoundPage(false);
+        else if (showCreate) return; // Upload owns its close button while posting.
+        else if (activeNavTab !== "home") goHome();
+        return;
+      }
       if (covered || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
           (e.target instanceof HTMLElement && (e.target.isContentEditable ||
             e.target.closest("input, textarea, select, a, .portfolio") ||
@@ -606,14 +662,13 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentVideo, currentIndex, videos, covered]);
+  });
 
   const commentsVideo = commentsVideoId ? findVideo(commentsVideoId) : null;
 
   /* ---------- the screen (identical for framed + full-viewport) ---------- */
   const screen = (
-    <div className="relative w-full h-full flex flex-col bg-black">
+    <div inert={modalOpen} className="relative w-full h-full flex flex-col bg-black">
       {/* ---- Feed area ---- */}
       <div className="relative flex-1 overflow-hidden">
         {activeTab === "following" && !user ? (
@@ -633,6 +688,11 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
             <button disabled={activeFeed.loading} onClick={() => activeTab === "foryou" ? loadForYou(true) : loadFollowing(true)}
               className="font-semibold underline underline-offset-4">{activeFeed.loading ? "Loading…" : "Try again"}</button>
           </div>
+        ) : videos.length === 0 && activeTab === "following" ? (
+          <div className="h-full grid place-content-center px-6 gap-3 text-center text-white">
+            <p>Follow creators to see their videos here.</p>
+            <button onClick={openDiscover} className="text-[#ff6480] font-semibold">Find creators</button>
+          </div>
         ) : videos.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-8">
             <div className="w-16 h-16 rounded-full bg-white/10 flex items-center justify-center mb-4">
@@ -640,7 +700,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
             </div>
             <p className="text-white font-semibold mb-1">No videos yet</p>
             <p className="text-white/50 text-sm mb-5">Check back soon.</p>
-            <button onClick={openCreate} className="px-6 py-2.5 bg-[#fe2c55] text-white rounded-md font-semibold text-sm">
+            <button onClick={() => openCreate()} className="px-6 py-2.5 bg-[#fe2c55] text-white rounded-md font-semibold text-sm">
               Upload a video
             </button>
           </div>
@@ -657,6 +717,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
               // makes swiping progressively janky. Only rows within the
               // window render a real player; the rest are poster placeholders
               // of identical height so snap-scroll and index math don't change.
+              const highlight = highlights[video.url.replace(/^\/api\/media\//, "")];
               const inWindow = Math.abs(index - currentIndex) <= 3;
               return (
               <div
@@ -700,6 +761,12 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
                 <div className="absolute top-0 inset-x-0 h-[125px] bg-gradient-to-b from-black/65 via-black/30 to-transparent pointer-events-none" />
                 <div className="absolute bottom-0 inset-x-0 h-[185px] bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
 
+                {highlight && index === currentIndex && activeTab === "foryou" && (
+                  <div className="clip-title" style={{ animationPlayState: covered || isPaused[video.id] ? "paused" : "running" }}>
+                    {highlight[1]}
+                  </div>
+                )}
+
                 {/* Floating hearts for double-tap like */}
                 {index === currentIndex && floatingHearts.map((heart) => (
                   <div
@@ -728,7 +795,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
                     </button>
                     <button
                       onClick={(e) => { e.stopPropagation(); handleQuickFollow(video.user.username); }}
-                      aria-label={video.me?.following ? "Unfollow" : "Follow"}
+                      hidden={video.user.id === user?.id} aria-label={video.me?.following ? "Unfollow" : "Follow"}
                       className={`absolute -bottom-[8px] left-1/2 -translate-x-1/2 w-[19px] h-[19px] rounded-full flex items-center justify-center active:scale-90 transition ${
                         video.me?.following ? "bg-white" : "bg-[#fe2c55]"
                       }`}
@@ -749,7 +816,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
                   <RailBtn
                     icon={<ShareArrowIcon />}
                     label="Share"
-                    onClick={() => { setShareVideoId(video.id); setShowShare(true); }}
+                    onClick={() => { setShareVideoId(video.id); setCopiedLink(false); setShowShare(true); }}
                   />
 
                   {/* Spinning sound disc */}
@@ -759,7 +826,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
                   >
                     <div
                       className="w-[42px] h-[42px] rounded-full animate-spin"
-                      style={{ animationDuration: "6s", background: "conic-gradient(from 45deg, #1b1b1d, #3a3a3e, #1b1b1d, #3a3a3e, #1b1b1d)" }}
+                      style={{ animationDuration: "6s", animationPlayState: index === currentIndex && !isPaused[video.id] && !covered ? "running" : "paused", background: "conic-gradient(from 45deg, #1b1b1d, #3a3a3e, #1b1b1d, #3a3a3e, #1b1b1d)" }}
                     >
                       <div className="w-full h-full rounded-full flex items-center justify-center">
                         <img src={video.user.avatarUrl} alt="" className="w-[20px] h-[20px] rounded-full object-cover" />
@@ -857,7 +924,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
 
         {/* ---- Root-tab overlays: render above the feed but INSIDE this area, so the
                 bottom nav (a sibling below) stays visible and tappable. ---- */}
-        <DiscoverModal
+        <DiscoverModal key={String(showDiscover)}
           isOpen={showDiscover}
           onClose={() => { setShowDiscover(false); setActiveNavTab("home"); }}
           onHashtagClick={(tag) => { setCurrentHashtag(tag); setShowHashtagPage(true); }}
@@ -902,7 +969,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
             onClick={openDiscover}
           />
           {/* Everyone sees Create. Accounts without upload access get the upgrade gag. */}
-          <button aria-label="Create" onClick={openCreate} className="relative w-[46px] h-[30px] mt-[1px] active:scale-95 transition">
+          <button aria-label="Create" onClick={() => openCreate()} className="relative w-[46px] h-[30px] mt-[1px] active:scale-95 transition">
             <div className="absolute inset-y-0 left-0 right-[6px] rounded-[8px] bg-[#25f4ee]" />
             <div className="absolute inset-y-0 left-[6px] right-0 rounded-[8px] bg-[#fe2c55]" />
             <div className="absolute inset-y-0 left-[3px] right-[3px] rounded-[8px] bg-white flex items-center justify-center">
@@ -932,7 +999,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
       </div>
 
       {/* ---- Modals (scoped to the screen) ---- */}
-      <CommentsModal
+      <CommentsModal key={showComments ? commentsVideoId : null}
         videoId={commentsVideoId || 0}
         isOpen={showComments}
         onClose={() => { setShowComments(false); setCommentsVideoId(null); }}
@@ -941,19 +1008,19 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
         onCountChange={(n) => { if (commentsVideoId) mapVideo(commentsVideoId, (x) => ({ ...x, comments: n })); }}
       />
 
-      <ProfileModal username={showProfile} isOpen={!!showProfile} onClose={() => setShowProfile(null)} />
+      <ProfileModal key={showProfile} username={showProfile} onFollowChange={syncFollow} isOpen={!!showProfile} onClose={() => setShowProfile(null)} />
 
       {/* Share Modal */}
       {showShare && shareVideoId && (
         <div className="absolute inset-0 bg-black/80 z-50 flex items-end animate-in slide-in-from-bottom duration-300">
-          <div className="w-full bg-[#1a1a1a] rounded-t-2xl p-6">
+          <div className="w-full bg-[#1a1a1a] rounded-t-2xl p-4 max-h-full overflow-y-auto">
             <div className="flex items-center justify-between mb-6">
               <span className="text-white font-semibold text-lg">Share to</span>
-              <button onClick={() => { setShowShare(false); setShareVideoId(null); }} className="text-white/60 hover:text-white">
+              <button aria-label="Close share" onClick={() => { setShowShare(false); setShareVideoId(null); }} className="text-white/60 hover:text-white">
                 <span className="text-2xl">&times;</span>
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-4 mb-6">
+            <div className="grid grid-cols-3 gap-4 mb-6">
               <button onClick={() => handleShare("twitter", shareVideoId)} className="flex flex-col items-center gap-2">
                 <div className="w-14 h-14 rounded-full bg-[#1DA1F2] flex items-center justify-center">
                   <span className="text-white text-xl font-bold">𝕏</span>
@@ -1001,23 +1068,21 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
         </div>
       )}
 
-      <CreateModal isOpen={showCreate} onClose={() => setShowCreate(false)} />
+      <CreateModal key={String(showCreate)} soundName={selectedSound} isOpen={showCreate} onClose={() => setShowCreate(false)} />
 
-      <SoundPage
+      <SoundPage key={currentSoundName}
         soundName={currentSoundName}
         isOpen={showSoundPage}
         onClose={() => { setShowSoundPage(false); setCurrentSoundName(""); }}
-        onUseSound={() => { if (requireAuth()) { setShowCreate(true); toast.success(`Using sound: ${currentSoundName}`); } }}
+        onUseSound={() => openCreate(currentSoundName)}
       />
 
-      <HashtagPage
+      <HashtagPage key={currentHashtag}
         hashtag={currentHashtag}
         isOpen={showHashtagPage}
         onClose={() => { setShowHashtagPage(false); setCurrentHashtag(null); }}
       />
 
-      <PrivacySettingsModal isOpen={showPrivacySettings} onClose={() => setShowPrivacySettings(false)} />
-      <WatchHistoryModal isOpen={showWatchHistory} onClose={() => setShowWatchHistory(false)} />
 
       <LongPressMenu
         key={longPressVideo?.id}
@@ -1026,7 +1091,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
         video={longPressVideo}
         onLike={() => longPressVideo && handleLike(longPressVideo.id)}
         onSave={() => longPressVideo && handleSave(longPressVideo.id)}
-        onShare={() => { if (longPressVideo) { setShareVideoId(longPressVideo.id); setShowShare(true); } }}
+        onShare={() => { if (longPressVideo) { setShareVideoId(longPressVideo.id); setCopiedLink(false); setShowShare(true); } }}
         onReport={() => { if (longPressVideo) { setReportVideoId(longPressVideo.id); setShowReport(true); } }}
         onHide={() => longPressVideo && hideVideo(longPressVideo.id)}
         onPlaybackRateChange={setPlaybackRate}
@@ -1035,7 +1100,7 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
         isSaved={!!longPressVideo?.me?.saved}
       />
 
-      <ReportModal
+      <ReportModal key={showReport ? reportVideoId : null}
         isOpen={showReport}
         onClose={() => { setShowReport(false); setReportVideoId(null); }}
         targetType="video"
@@ -1058,10 +1123,11 @@ function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; abo
           <div className="absolute inset-0 rounded-[54px] bg-[#0d0d0f] shadow-[inset_0_0_0_1.5px_rgba(255,255,255,0.14),inset_0_0_0_4px_rgba(0,0,0,0.9)]" />
         </>
       )}
-      <div className={framed ? "absolute inset-[11px] rounded-[44px] bg-black overflow-hidden" : "h-full"}>
+      <div className={framed ? "app-screen absolute inset-[11px] rounded-[44px] bg-black overflow-hidden" : "app-screen relative h-full overflow-hidden"}>
         {screen}
+        <ToastContainer />
+        {sheet}
       </div>
-      <ToastContainer />
       <FloatUpStyle />
     </div>
   );
@@ -1160,6 +1226,7 @@ export default function Page() {
   const isDesktop = useIsDesktop();
   const [showAbout, setShowAbout] = useState(false);
 
+
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (showAbout && !isDesktop) dialog.current?.showModal();
@@ -1170,7 +1237,9 @@ export default function Page() {
     <main className="homepage">
       <div className="phone-column">
         {isDesktop !== null && (
-          <TikTokMobile framed={isDesktop} aboutOpen={!isDesktop && showAbout} onOpenAbout={() => setShowAbout(true)} />
+          <ViewingProvider>
+            <TikTokMobile framed={isDesktop} aboutOpen={!isDesktop && showAbout} onOpenAbout={() => setShowAbout(true)} />
+          </ViewingProvider>
         )}
       </div>
       <NatPortfolio />

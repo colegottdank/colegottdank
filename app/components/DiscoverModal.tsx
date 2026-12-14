@@ -11,6 +11,7 @@ import {
   TrendingSound,
 } from "@/lib/api-client";
 import { getUserState, addToSearchHistory, saveUserState } from "@/lib/data";
+import { useViewing } from "./ViewingContext";
 import { VideoPlayer } from "./VideoPlayer";
 
 interface DiscoverModalProps {
@@ -39,7 +40,9 @@ export function DiscoverModal({ isOpen, onClose, onHashtagClick, onSoundClick, o
   const [trendingSoundsList, setTrendingSoundsList] = useState<TrendingSound[]>([]);
   const [trendingLoaded, setTrendingLoaded] = useState(false);
 
+  const { remember } = useViewing();
   const [playing, setPlaying] = useState<Video | null>(null);
+  const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -67,20 +70,23 @@ export function DiscoverModal({ isOpen, onClose, onHashtagClick, onSoundClick, o
     }
     setIsSearching(true);
     setSearchLoading(true);
+    let stale = false;
     const handle = setTimeout(() => {
       discoverApi
         .search(q)
         .then((r) => {
+          if (stale) return;
           setVideoResults(r.videos);
           setUserResults(r.users);
         })
         .catch(() => {
+          if (stale) return;
           setVideoResults([]);
           setUserResults([]);
         })
-        .finally(() => setSearchLoading(false));
+        .finally(() => { if (!stale) setSearchLoading(false); });
     }, 300);
-    return () => clearTimeout(handle);
+    return () => { stale = true; clearTimeout(handle); };
   }, [searchQuery]);
 
   const runSearch = (query: string) => {
@@ -110,6 +116,7 @@ export function DiscoverModal({ isOpen, onClose, onHashtagClick, onSoundClick, o
 
   const playVideo = (video: Video) => {
     videosApi.view(video.id);
+    remember(video);
     setPlaying(video);
   };
 
@@ -119,7 +126,7 @@ export function DiscoverModal({ isOpen, onClose, onHashtagClick, onSoundClick, o
     <div className="absolute inset-0 bg-black z-50 flex flex-col animate-tab-overlay">
       {/* Header */}
       <div className="flex items-center gap-3 p-4 border-b border-white/10 bg-[#0f0f0f]">
-        <div className="flex-1 flex items-center gap-3 bg-white/10 rounded-full px-4 py-2.5">
+        <div className="min-w-0 flex-1 flex items-center gap-3 bg-white/10 rounded-full px-4 py-2.5">
           <Search className="w-5 h-5 text-white/60" />
           <input
             ref={inputRef}
@@ -128,7 +135,7 @@ export function DiscoverModal({ isOpen, onClose, onHashtagClick, onSoundClick, o
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") runSearch(searchQuery); }}
             placeholder="Search"
-            className="flex-1 bg-transparent text-white text-sm placeholder:text-white/40 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-white text-base placeholder:text-white/40 focus:outline-none"
           />
           {searchQuery && (
             <button onClick={() => setSearchQuery("")} className="text-white/60 hover:text-white">
@@ -309,21 +316,21 @@ export function DiscoverModal({ isOpen, onClose, onHashtagClick, onSoundClick, o
       {playing && (
         <div className="absolute inset-0 bg-black z-[60] flex flex-col animate-in fade-in duration-200">
           <div className="flex items-center justify-between p-4">
-            <button onClick={() => setPlaying(null)} className="text-white/80 hover:text-white"><X className="w-6 h-6" /></button>
+            <button aria-label="Close video" onClick={() => { setPaused(false); setPlaying(null); }} className="text-white/80 hover:text-white"><X className="w-6 h-6" /></button>
           </div>
-          <div className="flex-1 relative" onClick={() => setMuted((m) => !m)}>
+          <div className="flex-1 min-h-0 relative">
             <VideoPlayer
-              src={playing.url}
+              poster={playing.thumbUrl} src={playing.url}
               videoId={playing.id}
               isActive
-              isPaused={false}
+              isPaused={paused}
               muted={muted}
               loop
-              onTogglePause={() => {}}
+              onTogglePause={() => setPaused(p => !p)}
               onToggleMute={() => setMuted((m) => !m)}
             />
           </div>
-          <div className="p-4 text-white">
+          <div className="p-4 text-white max-h-[24%] overflow-y-auto break-words">
             <p className="text-sm font-semibold">@{playing.user.username}</p>
             <p className="text-sm text-white/80">{playing.caption}</p>
           </div>

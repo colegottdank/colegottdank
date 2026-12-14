@@ -4,6 +4,7 @@ import { useState } from "react";
 import { X, ChevronRight, Flag, Check } from "lucide-react";
 import { reportReasons } from "@/lib/data";
 import { reports as reportsApi, ReportTargetType } from "@/lib/api-client";
+import { useAuth } from "./AuthContext";
 import { toast } from "./Toast";
 
 interface ReportModalProps {
@@ -15,6 +16,7 @@ interface ReportModalProps {
 }
 
 export function ReportModal({ isOpen, onClose, targetType, targetId, targetName }: ReportModalProps) {
+  const { requireAuth } = useAuth();
   const [selectedReason, setSelectedReason] = useState<string | null>(null);
   const [additionalDetails, setAdditionalDetails] = useState("");
   const [step, setStep] = useState<"reason" | "details" | "submitted">("reason");
@@ -23,7 +25,7 @@ export function ReportModal({ isOpen, onClose, targetType, targetId, targetName 
   if (!isOpen) return null;
 
   const handleSubmit = async () => {
-    if (!selectedReason) return;
+    if (!selectedReason || !requireAuth()) return;
     setSubmitting(true);
     try {
       await reportsApi.submit({

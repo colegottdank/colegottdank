@@ -7,6 +7,7 @@ import { useAuth } from "./AuthContext";
 
 interface CreateModalProps {
   isOpen: boolean;
+  soundName?: string;
   onClose: () => void;
   onPosted?: () => void;
 }
@@ -87,7 +88,7 @@ async function extractFrames(file: File): Promise<Blob[]> {
   return out;
 }
 
-export function CreateModal({ isOpen, onClose, onPosted }: CreateModalProps) {
+export function CreateModal({ isOpen, onClose, onPosted, soundName }: CreateModalProps) {
   const { user } = useAuth();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -154,6 +155,7 @@ export function CreateModal({ isOpen, onClose, onPosted }: CreateModalProps) {
       const hashtags = (caption.match(/#[\w]+/g) || []).join(" ");
       const form = new FormData();
       form.append("file", file);
+      if (soundName) form.append("soundName", soundName);
       form.append("thumb", new File([thumb], "thumb.jpg", { type: "image/jpeg" }));
       frames.forEach((f, i) => form.append("frames", new File([f], `frame-${i}.jpg`, { type: "image/jpeg" })));
       form.append("caption", caption.slice(0, 300));
@@ -183,7 +185,7 @@ export function CreateModal({ isOpen, onClose, onPosted }: CreateModalProps) {
   // Uploads stay invite-only. Everyone else gets the fake upgrade flow.
   if (user && !user.canUpload) {
     return (
-      <div className="absolute inset-0 bg-black/95 z-50 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-300">
+      <div className="absolute inset-0 bg-black/95 z-50 flex flex-col items-center justify-center-safe overflow-y-auto px-6 py-12 text-center animate-in fade-in duration-300">
         <button
           type="button"
           onClick={close}
@@ -249,7 +251,7 @@ export function CreateModal({ isOpen, onClose, onPosted }: CreateModalProps) {
   // Success / "being reviewed" state
   if (phase === "review") {
     return (
-      <div className="absolute inset-0 bg-black/95 z-50 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-300">
+      <div className="absolute inset-0 bg-black/95 z-50 flex flex-col items-center justify-center-safe overflow-y-auto px-6 py-12 text-center animate-in fade-in duration-300">
         <div className="w-20 h-20 rounded-full bg-[#fe2c55]/20 flex items-center justify-center mb-5">
           <Check className="w-10 h-10 text-[#fe2c55]" />
         </div>
@@ -326,7 +328,8 @@ export function CreateModal({ isOpen, onClose, onPosted }: CreateModalProps) {
             {/* Caption */}
             <div>
               <label className="text-white/60 text-sm mb-2 block">Caption</label>
-              <textarea
+              {soundName && <p className="text-white/70 text-xs">Sound credit · {soundName}</p>}
+            <textarea
                 value={caption}
                 onChange={(e) => setCaption(e.target.value)}
                 maxLength={300}

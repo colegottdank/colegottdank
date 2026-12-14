@@ -34,7 +34,7 @@ const countAll = (list: Comment[]) => list.reduce((n, c) => n + 1 + (c.replies?.
 export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwnerId, onCountChange }: CommentsModalProps) {
   const { user, requireAuth } = useAuth();
   const [comments, setComments] = useState<Comment[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [newComment, setNewComment] = useState("");
   const [replyingTo, setReplyingTo] = useState<Comment | null>(null);
   const [openReplies, setOpenReplies] = useState<Set<number>>(new Set());
@@ -45,20 +45,19 @@ export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwn
 
   useEffect(() => {
     if (!isOpen || !videoId) return;
-    setLoading(true);
-    setError(null);
-    setModReason(null);
+    let stale = false;
     commentsApi
       .list(videoId)
-      .then((r) => setComments(r.comments))
-      .catch(() => setComments([]))
-      .finally(() => setLoading(false));
-  }, [isOpen, videoId]);
+      .then((r) => { if (!stale) setComments(r.comments); })
+      .catch(() => { if (!stale) setError("Couldn’t load comments."); })
+      .finally(() => { if (!stale) setLoading(false); });
+    return () => { stale = true; };
+  }, [isOpen, videoId, user?.id]);
 
   const emitCount = (list: Comment[]) => onCountChange?.(countAll(list));
 
   const handlePost = async () => {
-    if (!requireAuth()) return;
+    if (posting || !requireAuth()) return;
     const text = newComment.trim();
     if (!text) return;
     setPosting(true);
@@ -69,19 +68,12 @@ export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwn
         text,
         parentId: replyingTo?.parentId ?? replyingTo?.id,
       });
-      setComments((prev) => {
-        let next: Comment[];
-        if (comment.parentId) {
-          next = prev.map((c) =>
-            c.id === comment.parentId ? { ...c, replies: [...(c.replies || []), comment] } : c
-          );
-          setOpenReplies((s) => new Set(s).add(comment.parentId!));
-        } else {
-          next = [...prev, comment];
-        }
-        emitCount(next);
-        return next;
-      });
+      const next = comment.parentId
+        ? comments.map(c => c.id === comment.parentId ? { ...c, replies: [...(c.replies || []), comment] } : c)
+        : [...comments, comment];
+      if (comment.parentId) setOpenReplies(s => new Set(s).add(comment.parentId!));
+      setComments(next);
+      emitCount(next);
       setNewComment("");
       setReplyingTo(null);
     } catch (e) {
@@ -103,16 +95,11 @@ export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwn
 
   const handleDelete = async (c: Comment) => {
     const prev = comments;
-    setComments((list) => {
-      let next: Comment[];
-      if (c.parentId) {
-        next = list.map((p) => (p.id === c.parentId ? { ...p, replies: (p.replies || []).filter((r) => r.id !== c.id) } : p));
-      } else {
-        next = list.filter((x) => x.id !== c.id);
-      }
-      emitCount(next);
-      return next;
-    });
+    const next = c.parentId
+      ? comments.map(p => p.id === c.parentId ? { ...p, replies: p.replies?.filter(r => r.id !== c.id) } : p)
+      : comments.filter(x => x.id !== c.id);
+    setComments(next);
+    emitCount(next);
     try {
       await commentsApi.delete(c.id);
     } catch {
@@ -155,7 +142,7 @@ export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwn
         <p className="text-white text-sm mt-1 break-words">{c.text}</p>
         <div className="flex items-center gap-4 mt-2">
           <button
-            onClick={() => { setReplyingTo(c); inputRef.current?.focus(); }}
+            onClick={() => { if (requireAuth()) { setReplyingTo(c); inputRef.current?.focus(); } }}
             className="text-white/40 text-xs hover:text-white/60 transition-colors"
           >
             Reply
@@ -187,7 +174,7 @@ export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwn
         )}
       </div>
       <button
-        onClick={() => handleLike(c)}
+        aria-label={c.me?.liked ? "Unlike comment" : "Like comment"} onClick={() => handleLike(c)}
         className={`flex flex-col items-center gap-0.5 text-xs transition-colors ${c.me?.liked ? "text-[#fe2c55]" : "text-white/40 hover:text-white/60"}`}
       >
         <Heart className={`w-4 h-4 ${c.me?.liked ? "fill-current" : ""}`} />
@@ -202,7 +189,7 @@ export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwn
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-white/10">
           <span className="text-white font-semibold">{total} comments</span>
-          <button onClick={onClose} className="text-white/60 hover:text-white transition-colors">
+          <button aria-label="Close comments" onClick={onClose} className="text-white/60 hover:text-white transition-colors">
             <X className="w-6 h-6" />
           </button>
         </div>
@@ -245,19 +232,20 @@ export function CommentsModal({ videoId, isOpen, onClose, commentCount, videoOwn
             </div>
           )}
           <div className="flex gap-3 items-center">
-            <div className="flex-1 flex gap-2">
+            <div className="min-w-0 flex-1 flex gap-2">
               <input
                 ref={inputRef}
                 type="text"
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
                 onKeyDown={handleKeyDown}
-                onFocus={() => { if (!user) requireAuth(); }}
+                readOnly={!user}
+                onClick={() => { if (!user) requireAuth(() => requestAnimationFrame(() => inputRef.current?.focus())); }}
                 placeholder={replyingTo ? `Reply to ${replyingTo.user.username}...` : "Add a comment..."}
-                className="flex-1 bg-white/10 rounded-full px-4 py-2.5 text-white text-sm placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#fe2c55]/50"
+                className="min-w-0 flex-1 bg-white/10 rounded-full px-4 py-2.5 text-white text-base placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#fe2c55]/50"
               />
               <button
-                onClick={handlePost}
+                aria-label="Post comment" onClick={handlePost}
                 disabled={!newComment.trim() || posting}
                 className={`px-4 py-2 rounded-full font-semibold text-sm transition-all ${
                   newComment.trim() && !posting ? "text-[#fe2c55] hover:bg-[#fe2c55]/10" : "text-white/30 cursor-not-allowed"

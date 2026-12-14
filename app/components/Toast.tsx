@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { Check, X, AlertCircle, Info } from "lucide-react";
 
 export type ToastType = "success" | "error" | "info" | "warning";
@@ -74,11 +74,11 @@ export function ToastContainer() {
   };
 
   return (
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none">
+    <div role="status" className="absolute top-[max(48px,env(safe-area-inset-top))] inset-x-3 z-[100] flex flex-col gap-2 pointer-events-none">
       {toasts.map(toast => (
         <div
           key={toast.id}
-          className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border ${getBgColor(toast.type)} backdrop-blur-sm shadow-lg animate-in slide-in-from-top-2 duration-300 min-w-[300px]`}
+          className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border ${getBgColor(toast.type)} backdrop-blur-sm shadow-lg animate-in slide-in-from-top-2 duration-300 bg-black/90`}
         >
           {getIcon(toast.type)}
           <span className="text-white text-sm flex-1">{toast.message}</span>

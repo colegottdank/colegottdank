@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { X, Heart, MessageCircle, UserPlus, AtSign, ShieldAlert, Check } from "lucide-react";
+import { toast } from "./Toast";
 import { notifications as notifsApi, Notification } from "@/lib/api-client";
 
 interface InboxModalProps {
@@ -50,10 +51,11 @@ export function InboxModal({ isOpen, onClose, onAllRead }: InboxModalProps) {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
-  const markAllAsRead = () => {
+  const markAllAsRead = async () => {
+    try { await notifsApi.markRead(); }
+    catch { toast.error("Couldn’t mark notifications as read"); return; }
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     onAllRead?.();
-    notifsApi.markRead().catch(() => {});
   };
 
   if (!isOpen) return null;
