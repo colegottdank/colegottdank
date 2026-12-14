@@ -20,7 +20,7 @@ export const viewport: Viewport = {
 };
 
 const preview = {
-  url: "https://colegottdank.com/cole-preview.png",
+  url: "https://colegottdank.com/cole-preview.png?v=2",
   width: 1200,
   height: 630,
   alt: "Cole Gottdank, growth engineer at Mintlify, beside a phone playing a puppy riding a turtle.",
@@ -28,11 +28,11 @@ const preview = {
 
 export const metadata: Metadata = {
   title: "Cole Gottdank",
-  description: "I do growth engineering at Mintlify and build coding agents for fun. The video feed is here on purpose.",
+  description: "I do growth engineering at Mintlify and build coding agents for fun.",
   authors: [{ name: "Cole Gottdank" }],
   openGraph: {
     title: "Cole Gottdank",
-    description: "I do growth engineering at Mintlify and build coding agents for fun. The video feed is here on purpose.",
+    description: "I do growth engineering at Mintlify and build coding agents for fun.",
     type: "website",
     images: [preview],
   },
