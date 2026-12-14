@@ -16,17 +16,16 @@ export const dynamic = "force-dynamic";
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
 };
 
 export const metadata: Metadata = {
   title: "Cole Gottdank",
-  description: "GTM/growth engineering at Mintlify. Previously helped take Helicone from zero to $1M ARR. This site has a TikTok in it on purpose.",
+  description: "I do growth engineering at Mintlify and build coding agents for fun. The video feed is here on purpose.",
   authors: [{ name: "Cole Gottdank" }],
   openGraph: {
     title: "Cole Gottdank",
-    description: "GTM/growth engineering at Mintlify. This site has a TikTok in it on purpose.",
+    description: "I do growth engineering at Mintlify and build coding agents for fun. The video feed is here on purpose.",
     type: "website",
   },
   appleWebApp: {

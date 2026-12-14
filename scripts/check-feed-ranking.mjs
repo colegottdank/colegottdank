@@ -57,4 +57,17 @@ for (let index = 2; index < first.length; index++) {
   assert.ok(new Set(run.map((row) => row.user_id)).size > 1, "creator runs should stay diverse");
 }
 
+const gag = video(200, { r2_key: "videos/283/puppy-rides-a-turtle.mp4", user_id: 283 });
+const stunt = video(201, { r2_key: "videos/6/gta-mega-ramp-launch.mp4", user_id: 6 });
+const catalog = [...pool, gag, stunt];
+for (let seed = 1; seed <= 100; seed++) {
+  const rank = () => orderPool(catalog, seeded(seed), mood, signals, true);
+  const rows = rank();
+  assert.deepEqual(new Set(rows.slice(0, 2)), new Set([gag, stunt]));
+  assert.equal(new Set(rows.slice(0, 4).map(row => row.user_id)).size, 4);
+  assert.equal(rows.length, catalog.length);
+  assert.deepEqual(new Set(rows), new Set(catalog));
+  assert.deepEqual([...rows.slice(0, 10), ...rank().slice(10)], rows);
+}
+assert.deepEqual(orderPool(pool, seeded(42), mood, signals, true), first);
 console.log("feed ranking checks passed");

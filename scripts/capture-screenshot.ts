@@ -1,87 +1,64 @@
-import { chromium } from 'playwright';
-import { spawn } from 'child_process';
-import fs from 'fs';
-import path from 'path';
+// Run against npm run dev, or set CAPTURE_URL to a running local build.
+// --sample uses a fixed public clip for repeatable comparisons without local D1/R2.
+import { chromium } from "playwright";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 
-async function isServerRunning(): Promise<boolean> {
-  try {
-    const response = await fetch('http://localhost:3000');
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function captureScreenshot() {
-  // Check if server is already running
-  const serverRunning = await isServerRunning();
-  let serverProcess: any = null;
-  
-  if (!serverRunning) {
-    console.log('Starting dev server...');
-    serverProcess = spawn('npm', ['run', 'dev'], {
-      cwd: process.cwd(),
-      detached: true,
-      stdio: 'ignore'
-    });
-    serverProcess.unref();
-    
-    // Wait a bit for server to start
-    await new Promise(resolve => setTimeout(resolve, 5000));
-  } else {
-    console.log('Server already running on localhost:3000');
-  }
-
-  const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 }
-  });
-  const page = await context.newPage();
-
-  try {
-    // Navigate to the site
-    await page.goto('http://localhost:3000', { waitUntil: 'load', timeout: 60000 });
-    
-    // Wait for the TikTok UI to load
-    await page.waitForSelector('[class*="rounded-"][class*="45px"]', { timeout: 10000 });
-    
-    // Take full page screenshot
-    const screenshotsDir = path.join(process.cwd(), 'screenshots');
-    if (!fs.existsSync(screenshotsDir)) {
-      fs.mkdirSync(screenshotsDir);
-    }
-    
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const screenshotPath = path.join(screenshotsDir, `tiktok-ui-${timestamp}.png`);
-    
-    await page.screenshot({ 
-      path: screenshotPath,
-      fullPage: true 
-    });
-    
-    console.log(`Screenshot saved to: ${screenshotPath}`);
-    
-    // Also capture just the TikTok phone frame
-    const phoneFrame = await page.locator('[class*="rounded-"][class*="45px"]').first();
-    if (await phoneFrame.isVisible()) {
-      const phoneScreenshotPath = path.join(screenshotsDir, `tiktok-phone-${timestamp}.png`);
-      await phoneFrame.screenshot({ path: phoneScreenshotPath });
-      console.log(`Phone screenshot saved to: ${phoneScreenshotPath}`);
-    }
-    
-  } catch (error) {
-    console.error('Error capturing screenshot:', error);
-  } finally {
-    await browser.close();
-    // Kill the dev server only if we started it
-    if (serverProcess) {
-      try {
-        spawn('pkill', ['-f', 'next dev'], { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore error if process not found
+const base = process.env.CAPTURE_URL ?? "http://localhost:3005";
+const dir = process.env.CAPTURE_DIR ?? join("screenshots", new Date().toISOString().replace(/:/g, "-"));
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+try {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  await mkdir(dir, { recursive: true });
+  if (process.argv.includes("--sample")) {
+    const origin = "https://colegottdank.com";
+    const response = await page.request.get(origin + "/api/videos/246", { failOnStatusCode: true });
+    const { video } = await response.json();
+    await page.route("**/api/**", async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/feed") return route.fulfill({ json: { videos: [video], nextCursor: null } });
+      if (path === video.url || path === video.thumbUrl) {
+        return route.fulfill({ response: await route.fetch({ url: origin + path }) });
       }
+      return route.fulfill({ json: { user: null } });
+    });
+  }
+
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => (document.querySelector("video")?.readyState ?? 0) >= 2);
+  await page.evaluate(async () => {
+    const video = document.querySelector("video")!;
+    video.pause();
+    await new Promise<void>(resolve => {
+      video.addEventListener("seeked", () => resolve(), { once: true });
+      video.currentTime = Math.min(video.duration / 2, 1);
+    });
+    await document.fonts.ready;
+  });
+
+  for (const [name, width, height] of [
+    ["desktop", 1440, 900], ["laptop", 1280, 720], ["small", 320, 568],
+    ["landscape", 844, 390], ["mobile", 390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.locator(width >= 840 && height >= 540 ? ".phone" : ".about-link").waitFor();
+    await page.evaluate(async () => {
+      const src = document.querySelector("video")?.poster;
+      if (src) {
+        const image = new Image();
+        image.src = src;
+        await image.decode().catch(() => {});
+      }
+    });
+    await page.screenshot({ path: join(dir, name + ".png"), animations: "disabled" });
+    if (name === "mobile") {
+      await page.getByRole("button", { name: "About Cole" }).click();
+      await page.getByRole("dialog").waitFor();
+      await page.screenshot({ path: join(dir, "about.png") });
+      await page.keyboard.press("Escape");
     }
   }
+  console.log("Screenshots saved in", dir);
+} finally {
+  await browser.close();
 }
-
-captureScreenshot();

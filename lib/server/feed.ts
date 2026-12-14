@@ -128,7 +128,8 @@ export function orderPool(
   pool: CandidateRow[],
   rand: () => number,
   mood: SessionMood,
-  signals: Signals
+  signals: Signals,
+  guest = false
 ): CandidateRow[] {
   if (pool.length === 0) return [];
 
@@ -200,7 +201,48 @@ export function orderPool(
     order = diversify(merged);
   }
 
-  return order;
+  return guest ? guestOpening(order, rand) : order;
+}
+
+// Short, silent-friendly visual jokes from the public seed catalog. Use the
+// full object key so the same numeric ID in a different database can't match.
+const sightGags = new Set([
+  "videos/283/puppy-rides-a-turtle.mp4",
+  "videos/283/puppy-on-a-chicken.mp4",
+  "videos/283/cat-in-sunglasses.mp4",
+  "videos/283/dog-in-sunglasses.mp4",
+  "videos/283/shiba-shower-cap.mp4",
+  "videos/283/free-kisses-frenchie.mp4",
+  "videos/283/parrot-meets-the-mirror.mp4",
+]);
+const stunts = new Set([
+  "videos/6/gta-mega-ramp-launch.mp4",
+  "videos/24/gta-stunt-race-mayhem.mp4",
+  "videos/285/card-domino-library.mp4",
+  "videos/22/flambe-pan-fireball.mp4",
+  "videos/291/parkour-sky-ladder-tianmen.mp4",
+]);
+
+function guestOpening(order: CandidateRow[], rand: () => number) {
+  // Promote, never insert extra rows. Run before pagination and keep
+  // the rest of the seeded shuffle, including its early evergreen pick.
+  const gags = order.filter(row => sightGags.has(row.r2_key));
+  const cuts = order.filter(row => stunts.has(row.r2_key));
+  if (!gags.length || !cuts.length) return order;
+  const pick = (rows: CandidateRow[]) => rows[Math.floor(rand() * rows.length)];
+  const first = pick(gags);
+  const second = pick(cuts);
+  const rest = order.filter(row => row !== first && row !== second);
+  const opening = rand() < 0.75 ? [first, second] : [second, first];
+  // Keep the first few swipes distinct even if the shuffle picked more pets.
+  const creators = new Set(opening.map(row => row.user_id));
+  for (const row of rest) {
+    if (creators.has(row.user_id)) continue;
+    opening.push(row);
+    creators.add(row.user_id);
+    if (opening.length === 4) break;
+  }
+  return diversify([...opening, ...rest.filter(row => !opening.includes(row))]);
 }
 
 /** Stable pass that defers items to keep same-creator runs <= MAX_CREATOR_RUN. */
@@ -298,7 +340,7 @@ export async function scoredForYou(
 
   const rand = mulberry32(seed);
   const mood = sessionMood(rand);
-  const order = orderPool(pool, rand, mood, { followed, viewed });
+  const order = orderPool(pool, rand, mood, { followed, viewed }, !viewer);
 
   return order.slice(offset, offset + limit).map(stripCandidate);
 }

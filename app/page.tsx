@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { Volume2, VolumeX } from "lucide-react";
 import { VideoPlayer } from "./components/VideoPlayer";
 import { CommentsModal } from "./components/CommentsModal";
 import { ProfileModal } from "./components/ProfileModal";
@@ -127,10 +128,36 @@ const CaptionWithHashtags = ({ caption, onHashtagClick }: { caption: string; onH
   );
 };
 
+function Caption({ caption, onHashtagClick }: {
+  caption: string; onHashtagClick: (tag: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const toggle = () => setExpanded(v => !v);
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const observer = new ResizeObserver(() => setLong(el.scrollHeight > el.clientHeight + 1));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [caption, expanded]);
+  return (
+    <div className="caption text-[14px] leading-[1.35]" onClick={e => e.stopPropagation()}>
+      <div ref={ref} className={expanded ? "max-h-[22dvh] overflow-y-auto overscroll-contain" : "line-clamp-2"}
+        onClick={long ? toggle : undefined}>
+        <CaptionWithHashtags caption={caption} onHashtagClick={onHashtagClick} />
+      </div>
+      {long && <button aria-expanded={expanded} className="font-semibold" onClick={toggle}>{expanded ? "less" : "more"}</button>}
+    </div>
+  );
+}
+
 interface FeedState {
   videos: Video[];
   cursor: number | null;
   hasMore: boolean;
+  error?: boolean;
   loaded: boolean;
   loading: boolean;
 }
@@ -138,13 +165,15 @@ interface FeedState {
 const emptyFeed = (): FeedState => ({ videos: [], cursor: null, hasMore: true, loaded: false, loading: false });
 const PAGE = 10;
 
-function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: () => void }) {
-  const { user, requireAuth } = useAuth();
+function TikTokMobile({ framed, aboutOpen, onOpenAbout }: { framed: boolean; aboutOpen: boolean; onOpenAbout: () => void }) {
+  const { user, modalOpen, requireAuth } = useAuth();
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [activeTab, setActiveTab] = useState<"foryou" | "following">("foryou");
   const [activeNavTab, setActiveNavTab] = useState<"home" | "discover" | "inbox" | "me">("home");
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(() => {
+    try { return getMutedPref(); } catch { return true; }
+  });
   const [isPaused, setIsPaused] = useState<Record<number, boolean>>({});
   const [showComments, setShowComments] = useState(false);
   const [commentsVideoId, setCommentsVideoId] = useState<number | null>(null);
@@ -169,7 +198,6 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [currentHashtag, setCurrentHashtag] = useState<string | null>(null);
   const [showHashtagPage, setShowHashtagPage] = useState(false);
-  const [captionExpanded, setCaptionExpanded] = useState(false);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
 
   const [foryou, setForyou] = useState<FeedState>(emptyFeed);
@@ -177,20 +205,23 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const refreshStartY = useRef<number | null>(null);
-  const isScrolling = useRef(false);
-  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+
+  const lastTapRef = useRef<{ videoId: number; time: number; x: number; y: number } | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isLongPress = useRef(false);
+  const hidden = useRef(new Set<number>());
   const viewedRef = useRef<Set<number>>(new Set());
 
   const activeFeed = activeTab === "foryou" ? foryou : followingFeed;
-  const setActiveFeed = activeTab === "foryou" ? setForyou : setFollowingFeed;
+  const covered = aboutOpen || modalOpen || showDiscover || showInbox || showMe || !!showProfile ||
+    showCreate || showSoundPage || showHashtagPage || showWatchHistory || showPrivacySettings ||
+    showLongPressMenu || showReport || showShare || showComments;
   const videos = activeFeed.videos;
   const currentVideo = videos[currentIndex];
 
-  // Restore mute device pref
-  useEffect(() => { setMuted(getMutedPref()); }, []);
-  useEffect(() => { setMutedPref(muted); }, [muted]);
+  useEffect(() => {
+    try { setMutedPref(muted); } catch { /* Device storage is optional. */ }
+  }, [muted]);
 
   /* ---------- feed loading ---------- */
 
@@ -208,13 +239,13 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
       setForyou((s) => {
         const base = reset ? [] : s.videos;
         const seen = new Set(base.map((v) => v.id));
-        let merged = [...base];
+        const merged = [...base];
         if (pinned && !seen.has(pinned.id)) { merged.unshift(pinned); seen.add(pinned.id); }
-        for (const v of page) if (!seen.has(v.id)) { merged.push(v); seen.add(v.id); }
+        for (const v of page) if (!seen.has(v.id) && !hidden.current.has(v.id)) { merged.push(v); seen.add(v.id); }
         return { videos: merged, cursor: nextCursor, hasMore: nextCursor != null, loaded: true, loading: false };
       });
     } catch {
-      setForyou((s) => ({ ...s, loaded: true, loading: false, hasMore: false }));
+      setForyou((s) => ({ ...s, loaded: true, loading: false, hasMore: false, error: true }));
     }
   }, [foryou.cursor]);
 
@@ -228,11 +259,11 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
         const base = reset ? [] : s.videos;
         const seen = new Set(base.map((v) => v.id));
         const merged = [...base];
-        for (const v of page) if (!seen.has(v.id)) { merged.push(v); seen.add(v.id); }
+        for (const v of page) if (!seen.has(v.id) && !hidden.current.has(v.id)) { merged.push(v); seen.add(v.id); }
         return { videos: merged, cursor: nextCursor, hasMore: nextCursor != null, loaded: true, loading: false };
       });
     } catch {
-      setFollowingFeed((s) => ({ ...s, loaded: true, loading: false, hasMore: false }));
+      setFollowingFeed((s) => ({ ...s, loaded: true, loading: false, hasMore: false, error: true }));
     }
   }, [followingFeed.cursor, user]);
 
@@ -241,19 +272,37 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
   useEffect(() => {
     if (didInit.current) return;
     didInit.current = true;
+    try {
+      const ids = JSON.parse(sessionStorage.getItem("hiddenVideos") ?? "[]");
+      if (Array.isArray(ids)) hidden.current = new Set(ids.filter(Number.isInteger));
+    } catch { /* Storage may be unavailable in private browsing. */ }
     loadForYou(true);
   }, [loadForYou]);
 
-  // Lazy-load Following when its tab is first shown while authed.
+  // Load the selected tab on demand. Hidden clips can leave too few rows to scroll.
   useEffect(() => {
-    if (activeTab === "following" && user && !followingFeed.loaded && !followingFeed.loading) {
-      loadFollowing(true);
-    }
-  }, [activeTab, user, followingFeed.loaded, followingFeed.loading, loadFollowing]);
+    if (activeFeed.loading || (activeTab === "following" && !user)) return;
+    const initial = activeTab === "following" && !activeFeed.loaded;
+    const nearEnd = activeFeed.loaded && activeFeed.hasMore && videos.length <= currentIndex + 2;
+    if (!initial && !nearEnd) return;
+    const load = activeTab === "foryou" ? loadForYou : loadFollowing;
+    const timer = setTimeout(() => load(initial), 0);
+    return () => clearTimeout(timer);
+  }, [activeFeed, activeTab, user, currentIndex, videos.length, loadForYou, loadFollowing]);
+
+  const hideVideo = (id: number) => {
+    hidden.current.add(id);
+    try { sessionStorage.setItem("hiddenVideos", JSON.stringify([...hidden.current])); }
+    catch { /* In-memory hiding still works. */ }
+    const remove = (feed: FeedState) => ({ ...feed, videos: feed.videos.filter(v => v.id !== id) });
+    setForyou(remove);
+    setFollowingFeed(remove);
+    setCurrentIndex(Math.max(0, Math.min(currentIndex, videos.length - 2)));
+  };
 
   // Notification unread count.
   const refreshUnread = useCallback(() => {
-    if (!user) { setUnreadNotifs(0); return; }
+    if (!user) return;
     notifsApi.list().then((r) => setUnreadNotifs(r.unread)).catch(() => {});
   }, [user]);
   useEffect(() => { refreshUnread(); }, [refreshUnread]);
@@ -280,67 +329,35 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
   /* ---------- view counting (once per video per session) ---------- */
   useEffect(() => {
     const v = videos[currentIndex];
-    if (v && !viewedRef.current.has(v.id)) {
+    if (v && !covered && !viewedRef.current.has(v.id)) {
       viewedRef.current.add(v.id);
       videosApi.view(v.id);
     }
-  }, [currentIndex, videos]);
-
-  // Collapse the caption when moving between videos
-  useEffect(() => { setCaptionExpanded(false); }, [currentIndex, activeTab]);
-
-  /* ---------- keyboard shortcuts ---------- */
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (!currentVideo) return;
-      switch (e.key.toLowerCase()) {
-        case " ":
-          e.preventDefault();
-          setIsPaused((prev) => ({ ...prev, [currentVideo.id]: !prev[currentVideo.id] }));
-          break;
-        case "arrowup":
-          e.preventDefault();
-          if (currentIndex > 0) scrollToVideo(currentIndex - 1);
-          break;
-        case "arrowdown":
-          e.preventDefault();
-          if (currentIndex < videos.length - 1) scrollToVideo(currentIndex + 1);
-          break;
-        case "l": handleLike(currentVideo.id); break;
-        case "m": setMuted((m) => !m); break;
-        case "s": handleSave(currentVideo.id); break;
-        case "c": setCommentsVideoId(currentVideo.id); setShowComments(true); break;
-        case "f": toggleFullscreen(); break;
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentVideo, currentIndex, videos]);
+  }, [currentIndex, videos, covered]);
 
   const scrollToVideo = (index: number) => {
     if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({ top: index * scrollContainerRef.current.clientHeight, behavior: "smooth" });
+      scrollContainerRef.current.scrollTo({ top: index * scrollContainerRef.current.clientHeight, behavior: "auto" });
       setCurrentIndex(index);
     }
   };
 
   const toggleFullscreen = () => {
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
     else document.exitFullscreen().catch(() => {});
   };
 
   /* ---------- double-tap to like ---------- */
   const handleVideoTap = (e: React.MouseEvent, videoId: number) => {
-    const currentTime = Date.now();
+    if (isLongPress.current) return;
+    const currentTime = e.timeStamp;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    if (lastTapRef.current && currentTime - lastTapRef.current.time < 300) {
+    if (lastTapRef.current?.videoId === videoId && currentTime - lastTapRef.current.time < 300) {
       const distance = Math.sqrt(Math.pow(x - lastTapRef.current.x, 2) + Math.pow(y - lastTapRef.current.y, 2));
       if (distance < 50) {
-        const heartId = Date.now();
+        const heartId = currentTime;
         setFloatingHearts((prev) => [...prev, { id: heartId, x, y }]);
         const v = findVideo(videoId);
         if (v && !v.me?.liked) handleLike(videoId);
@@ -348,7 +365,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
       }
       lastTapRef.current = null;
     } else {
-      lastTapRef.current = { time: currentTime, x, y };
+      lastTapRef.current = { videoId, time: currentTime, x, y };
     }
   };
 
@@ -356,6 +373,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
   const longPressStartPos = useRef<{ x: number; y: number } | null>(null);
   const handleLongPressStart = (video: Video, e?: React.TouchEvent | React.MouseEvent) => {
     isLongPress.current = false;
+    if (e?.target instanceof Element && e.target.closest("button, input, .caption")) return;
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
     if (e) {
       if ("touches" in e) longPressStartPos.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -367,6 +385,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
       setShowLongPressMenu(true);
     }, 500);
   };
+  useEffect(() => () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); }, []);
   const handleLongPressEnd = () => {
     if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
     longPressStartPos.current = null;
@@ -382,28 +401,23 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
   };
   const handleContextMenu = (e: React.MouseEvent) => { e.preventDefault(); return false; };
 
-  /* ---------- scroll → index + infinite load ---------- */
+  /* ---------- scroll → index ---------- */
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
     const handleScroll = () => {
-      if (isScrolling.current) return;
+      if (!container.clientHeight) return;
       const scrollTop = container.scrollTop;
       const containerHeight = container.clientHeight;
       const newIndex = Math.round(scrollTop / containerHeight);
       if (newIndex !== currentIndex && newIndex >= 0 && newIndex < videos.length) setCurrentIndex(newIndex);
-      const scrollBottom = scrollTop + containerHeight;
-      if (scrollBottom > container.scrollHeight - containerHeight * 2 && activeFeed.hasMore && !activeFeed.loading) {
-        if (activeTab === "foryou") loadForYou(false);
-        else loadFollowing(false);
-      }
     };
     container.addEventListener("scroll", handleScroll, { passive: true });
     return () => container.removeEventListener("scroll", handleScroll);
-  }, [currentIndex, videos, activeTab, activeFeed.hasMore, activeFeed.loading, loadForYou, loadFollowing]);
+  }, [currentIndex, videos, activeTab]);
 
   const handleVideoEnded = () => {
-    if (currentIndex < videos.length - 1) scrollToVideo(currentIndex + 1);
+    if (!covered && currentIndex < videos.length - 1) scrollToVideo(currentIndex + 1);
   };
 
   /* ---------- pull-to-refresh (real refetch of page 1) ---------- */
@@ -414,15 +428,14 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
   const handleTouchMove = (e: React.TouchEvent) => {
     if (refreshStartY.current !== null) {
       const diff = e.touches[0].clientY - refreshStartY.current;
-      if (diff > 100 && !isRefreshing) {
+      if (diff > 100 && !isRefreshing && !activeFeed.loading) {
         setIsRefreshing(true);
         refreshStartY.current = null;
         const p = activeTab === "foryou" ? loadForYou(true) : loadFollowing(true);
         Promise.resolve(p).finally(() => {
           setCurrentIndex(0);
-          scrollContainerRef.current?.scrollTo({ top: 0 });
+          scrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
           setIsRefreshing(false);
-          toast.success("Feed refreshed");
         });
       }
     }
@@ -538,7 +551,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
   const goHome = () => {
     closeRootOverlays();
     setActiveNavTab("home");
-    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
     setCurrentIndex(0);
   };
   const openCreate = () => { if (requireAuth()) setShowCreate(true); };
@@ -563,6 +576,39 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
     setShowMe(true);
   };
 
+  /* ---------- keyboard shortcuts ---------- */
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (covered || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
+          (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+            e.target.closest("input, textarea, select, a, .portfolio") ||
+            (e.key === " " && e.target.closest("button"))))) return;
+      if (!currentVideo) return;
+      switch (e.key.toLowerCase()) {
+        case " ":
+          e.preventDefault();
+          setIsPaused((prev) => ({ ...prev, [currentVideo.id]: !prev[currentVideo.id] }));
+          break;
+        case "arrowup":
+          e.preventDefault();
+          if (currentIndex > 0) scrollToVideo(currentIndex - 1);
+          break;
+        case "arrowdown":
+          e.preventDefault();
+          if (currentIndex < videos.length - 1) scrollToVideo(currentIndex + 1);
+          break;
+        case "l": handleLike(currentVideo.id); break;
+        case "m": setMuted((m) => !m); break;
+        case "s": handleSave(currentVideo.id); break;
+        case "c": setCommentsVideoId(currentVideo.id); setShowComments(true); break;
+        case "f": toggleFullscreen(); break;
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentVideo, currentIndex, videos, covered]);
+
   const commentsVideo = commentsVideoId ? findVideo(commentsVideoId) : null;
 
   /* ---------- the screen (identical for framed + full-viewport) ---------- */
@@ -581,6 +627,12 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
           <div className="h-full flex items-center justify-center">
             <div className="w-9 h-9 border-[3px] border-white/20 border-t-white rounded-full animate-spin" />
           </div>
+        ) : activeFeed.error && !videos.length ? (
+          <div className="h-full grid place-content-center text-center text-white gap-4" role="alert">
+            <p>Couldn’t load the feed.</p>
+            <button disabled={activeFeed.loading} onClick={() => activeTab === "foryou" ? loadForYou(true) : loadFollowing(true)}
+              className="font-semibold underline underline-offset-4">{activeFeed.loading ? "Loading…" : "Try again"}</button>
+          </div>
         ) : videos.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-8">
             <div className="w-16 h-16 rounded-full bg-white/10 flex items-center justify-center mb-4">
@@ -595,7 +647,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
         ) : (
           <div
             ref={scrollContainerRef}
-            className="h-full overflow-y-auto snap-y snap-mandatory scroll-smooth"
+            aria-label="Video feed" role="region" className="feed h-full overflow-y-auto overscroll-contain snap-y snap-mandatory motion-safe:scroll-smooth"
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
@@ -608,8 +660,8 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
               const inWindow = Math.abs(index - currentIndex) <= 3;
               return (
               <div
-                key={`${video.id}-${index}`}
-                className="h-full w-full snap-start relative"
+                key={video.id}
+                className="h-full w-full snap-start snap-always relative" inert={index !== currentIndex || covered}
                 onClick={(e) => handleVideoTap(e, video.id)}
                 onMouseDown={(e) => handleLongPressStart(video, e)}
                 onMouseUp={handleLongPressEnd}
@@ -617,6 +669,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                 onMouseMove={handleLongPressMove}
                 onTouchStart={(e) => handleLongPressStart(video, e)}
                 onTouchEnd={handleLongPressEnd}
+                onTouchCancel={handleLongPressEnd}
                 onTouchMove={handleLongPressMove}
                 onContextMenu={handleContextMenu}
               >
@@ -625,14 +678,13 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                     src={video.url}
                     videoId={video.id}
                     isActive={index === currentIndex}
-                    isPaused={!!isPaused[video.id]}
+                    isPaused={covered || !!isPaused[video.id]}
                     muted={muted}
                     playbackRate={playbackRate}
-                    loop={false}
+                    loop={index === videos.length - 1}
                     poster={video.thumbUrl}
                     preloadAuto={index > currentIndex && index <= currentIndex + 2}
                     onTogglePause={() => setIsPaused((prev) => ({ ...prev, [video.id]: !prev[video.id] }))}
-                    onToggleMute={() => setMuted((m) => !m)}
                     onEnded={handleVideoEnded}
                   />
                 ) : (
@@ -645,8 +697,8 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                 )}
 
                 {/* Legibility scrims */}
-                <div className="absolute top-0 inset-x-0 h-[100px] bg-gradient-to-b from-black/50 via-black/20 to-transparent pointer-events-none" />
-                <div className="absolute bottom-0 inset-x-0 h-[130px] bg-gradient-to-t from-black/60 via-black/25 to-transparent pointer-events-none" />
+                <div className="absolute top-0 inset-x-0 h-[125px] bg-gradient-to-b from-black/65 via-black/30 to-transparent pointer-events-none" />
+                <div className="absolute bottom-0 inset-x-0 h-[185px] bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
 
                 {/* Floating hearts for double-tap like */}
                 {index === currentIndex && floatingHearts.map((heart) => (
@@ -662,7 +714,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                 ))}
 
                 {/* Right action rail */}
-                <div className="absolute right-[6px] bottom-[14px] flex flex-col items-center gap-[14px] z-20">
+                <div className="actions absolute right-[8px] bottom-[14px] flex flex-col items-center gap-[14px] z-20">
                   <div className="relative mb-[6px]">
                     <button
                       onClick={(e) => { e.stopPropagation(); setShowProfile(video.user.username); }}
@@ -676,6 +728,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                     </button>
                     <button
                       onClick={(e) => { e.stopPropagation(); handleQuickFollow(video.user.username); }}
+                      aria-label={video.me?.following ? "Unfollow" : "Follow"}
                       className={`absolute -bottom-[8px] left-1/2 -translate-x-1/2 w-[19px] h-[19px] rounded-full flex items-center justify-center active:scale-90 transition ${
                         video.me?.following ? "bg-white" : "bg-[#fe2c55]"
                       }`}
@@ -686,13 +739,13 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                     </button>
                   </div>
 
-                  <RailBtn icon={<HeartIcon liked={!!video.me?.liked} />} label={formatNum(video.likes)} onClick={() => handleLike(video.id)} />
+                  <RailBtn action="Like" icon={<HeartIcon liked={!!video.me?.liked} />} label={formatNum(video.likes)} onClick={() => handleLike(video.id)} />
                   <RailBtn
-                    icon={<CommentIcon />}
+                    action="Comments" icon={<CommentIcon />}
                     label={formatNum(video.comments)}
                     onClick={() => { setCommentsVideoId(video.id); setShowComments(true); }}
                   />
-                  <RailBtn icon={<BookmarkIcon saved={!!video.me?.saved} />} label={formatNum(video.saves)} onClick={() => handleSave(video.id)} />
+                  <RailBtn action="Save" icon={<BookmarkIcon saved={!!video.me?.saved} />} label={formatNum(video.saves)} onClick={() => handleSave(video.id)} />
                   <RailBtn
                     icon={<ShareArrowIcon />}
                     label="Share"
@@ -702,7 +755,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                   {/* Spinning sound disc */}
                   <button
                     onClick={(e) => { e.stopPropagation(); setCurrentSoundName(video.soundName); setShowSoundPage(true); }}
-                    className="mt-[6px] active:scale-95 transition"
+                    aria-label={video.soundName} className="disc mt-[6px] active:scale-95 transition"
                   >
                     <div
                       className="w-[42px] h-[42px] rounded-full animate-spin"
@@ -716,37 +769,22 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
                 </div>
 
                 {/* Bottom-left info */}
-                <div className="absolute bottom-[14px] left-[12px] right-[64px] z-10 text-white">
+                <div className="details absolute bottom-[14px] left-[12px] right-[68px] z-10 text-white">
                   <button
                     onClick={(e) => { e.stopPropagation(); setShowProfile(video.user.username); }}
-                    className="flex items-center gap-[5px] mb-[5px] active:scale-95 transition"
+                    className="flex max-w-full items-center gap-[5px] mb-[5px] active:scale-95 transition"
                   >
-                    <span className="font-bold text-[16px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">@{video.user.username}</span>
+                    <span className="truncate font-bold text-[16px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">@{video.user.username}</span>
                     {video.user.verified && <VerifiedBadge />}
                   </button>
-                  <div
-                    onClick={(e) => { e.stopPropagation(); setCaptionExpanded((v) => !v); }}
-                    className={`text-[13.5px] leading-[1.35] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] cursor-pointer ${
-                      index === currentIndex && captionExpanded ? "" : "line-clamp-2"
-                    }`}
-                  >
-                    <CaptionWithHashtags caption={video.caption} onHashtagClick={(tag) => { setCurrentHashtag(tag); setShowHashtagPage(true); }} />
-                    {video.caption.length > 80 && (
-                      <span className="font-semibold text-white/75">{index === currentIndex && captionExpanded ? "  less" : "  more"}</span>
-                    )}
-                  </div>
-                  {/* Sound marquee */}
+                  <Caption key={index === currentIndex ? "active" : "idle"} caption={video.caption}
+                    onHashtagClick={(tag) => { setCurrentHashtag(tag); setShowHashtagPage(true); }} />
                   <button
                     onClick={(e) => { e.stopPropagation(); setCurrentSoundName(video.soundName); setShowSoundPage(true); }}
-                    className="flex items-center gap-[6px] mt-[7px] max-w-[190px]"
+                    className="flex items-center gap-[6px] mt-[7px] max-w-full"
                   >
                     <MusicNoteIcon />
-                    <div className="overflow-hidden whitespace-nowrap flex-1">
-                      <div className="inline-flex animate-marquee">
-                        <span className="text-[13px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] pr-8">{video.soundName}</span>
-                        <span className="text-[13px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] pr-8">{video.soundName}</span>
-                      </div>
-                    </div>
+                    <span className="truncate text-[13px]">{video.soundName}</span>
                   </button>
                 </div>
               </div>
@@ -782,40 +820,33 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
           </>
         )}
 
-        {/* Top bar: About (mobile only) + Following / For You tabs */}
-        <div
-          className="absolute inset-x-0 flex items-center justify-center gap-[20px] z-30"
-          style={{ top: framed ? 46 : "calc(env(safe-area-inset-top, 0px) + 14px)" }}
-        >
+        <div className={`feed-header ${framed ? "framed" : ""}`}>
+          {!framed && <button onClick={onOpenAbout} className="about-link">About Cole</button>}
+          <div className="flex gap-4">
           {(["following", "foryou"] as const).map((tab) => (
             <button
-              key={tab}
+              key={tab} aria-pressed={activeTab === tab}
               onClick={(e) => {
                 e.stopPropagation();
                 setActiveTab(tab);
                 setCurrentIndex(0);
-                scrollContainerRef.current?.scrollTo({ top: 0 });
+                scrollContainerRef.current?.scrollTo({ top: 0, behavior: "instant" });
               }}
               className="relative pb-[7px] active:scale-95 transition cursor-pointer drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]"
             >
-              <span className={`text-[16px] text-white ${activeTab === tab ? "font-bold" : "font-medium opacity-60"}`}>
+              <span className={`text-[16px] text-white ${activeTab === tab ? "font-bold" : "font-semibold opacity-80"}`}>
                 {tab === "following" ? "Following" : "For You"}
               </span>
               {activeTab === tab && <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-[30px] h-[3px] bg-white rounded-full" />}
             </button>
           ))}
+          </div>
+          {currentVideo && (
+            <button className="sound-toggle" aria-label={muted ? "Unmute" : "Mute"} onClick={() => setMuted(m => !m)}>
+              {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
+            </button>
+          )}
         </div>
-
-        {/* About Cole pill — mobile full-viewport only */}
-        {!framed && (
-          <button
-            onClick={(e) => { e.stopPropagation(); onOpenAbout(); }}
-            className="absolute left-[14px] z-30 flex items-center gap-1 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-sm border border-white/20 text-white text-[13px] font-semibold active:scale-95 transition"
-            style={{ top: "calc(env(safe-area-inset-top, 0px) + 10px)" }}
-          >
-            About Cole
-          </button>
-        )}
 
         {/* Pull-to-refresh spinner */}
         {isRefreshing && (
@@ -857,7 +888,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
         className="bg-black border-t border-white/10 relative shrink-0"
         style={{ paddingBottom: framed ? 0 : "env(safe-area-inset-bottom, 0px)" }}
       >
-        <div className="h-[64px] flex items-start justify-around pt-[7px] px-1">
+        <div className="bottom-nav h-[64px] flex items-start justify-around pt-[7px] px-1">
           <NavBtn
             icon={<NavHomeIcon active={activeNavTab === "home"} />}
             label="Home"
@@ -871,7 +902,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
             onClick={openDiscover}
           />
           {/* Everyone sees Create. Accounts without upload access get the upgrade gag. */}
-          <button onClick={openCreate} className="relative w-[46px] h-[30px] mt-[1px] active:scale-95 transition">
+          <button aria-label="Create" onClick={openCreate} className="relative w-[46px] h-[30px] mt-[1px] active:scale-95 transition">
             <div className="absolute inset-y-0 left-0 right-[6px] rounded-[8px] bg-[#25f4ee]" />
             <div className="absolute inset-y-0 left-[6px] right-0 rounded-[8px] bg-[#fe2c55]" />
             <div className="absolute inset-y-0 left-[3px] right-[3px] rounded-[8px] bg-white flex items-center justify-center">
@@ -884,7 +915,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
             icon={
               <div className="relative">
                 <NavInboxIcon active={activeNavTab === "inbox"} />
-                {unreadNotifs > 0 && (
+                {user && unreadNotifs > 0 && (
                   <span className="absolute -top-[3px] -right-[5px] min-w-[15px] h-[15px] px-[3px] rounded-full bg-[#fe2c55] text-white text-[9px] font-bold flex items-center justify-center">
                     {unreadNotifs > 99 ? "99+" : unreadNotifs}
                   </span>
@@ -989,6 +1020,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
       <WatchHistoryModal isOpen={showWatchHistory} onClose={() => setShowWatchHistory(false)} />
 
       <LongPressMenu
+        key={longPressVideo?.id}
         isOpen={showLongPressMenu}
         onClose={() => { setShowLongPressMenu(false); setLongPressVideo(null); }}
         video={longPressVideo}
@@ -996,6 +1028,7 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
         onSave={() => longPressVideo && handleSave(longPressVideo.id)}
         onShare={() => { if (longPressVideo) { setShareVideoId(longPressVideo.id); setShowShare(true); } }}
         onReport={() => { if (longPressVideo) { setReportVideoId(longPressVideo.id); setShowReport(true); } }}
+        onHide={() => longPressVideo && hideVideo(longPressVideo.id)}
         onPlaybackRateChange={setPlaybackRate}
         playbackRate={playbackRate}
         isLiked={!!longPressVideo?.me?.liked}
@@ -1011,11 +1044,11 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
     </div>
   );
 
-  /* ---------- desktop framed phone ---------- */
-  if (framed) {
-    return (
-      <div className="h-full flex items-center justify-center bg-white">
-        <div className="relative w-[356px] h-[772px] select-none">
+  // Keep the scroll container and player mounted when crossing the breakpoint.
+  return (
+    <div className={framed ? "phone relative select-none" : "fixed inset-0 h-dvh bg-black"}>
+      {framed && (
+        <>
           {/* Side buttons */}
           <div className="absolute -left-[2.5px] top-[136px] w-[3px] h-[24px] bg-[#2c2c2e] rounded-l" />
           <div className="absolute -left-[2.5px] top-[180px] w-[3px] h-[44px] bg-[#2c2c2e] rounded-l" />
@@ -1023,19 +1056,11 @@ function TikTokMobile({ framed, onOpenAbout }: { framed: boolean; onOpenAbout: (
           <div className="absolute -right-[2.5px] top-[196px] w-[3px] h-[68px] bg-[#2c2c2e] rounded-r" />
           {/* Body / bezel */}
           <div className="absolute inset-0 rounded-[54px] bg-[#0d0d0f] shadow-[inset_0_0_0_1.5px_rgba(255,255,255,0.14),inset_0_0_0_4px_rgba(0,0,0,0.9)]" />
-          {/* Screen */}
-          <div className="absolute inset-[11px] rounded-[44px] bg-black overflow-hidden">{screen}</div>
-        </div>
-        <ToastContainer />
-        <FloatUpStyle />
+        </>
+      )}
+      <div className={framed ? "absolute inset-[11px] rounded-[44px] bg-black overflow-hidden" : "h-full"}>
+        {screen}
       </div>
-    );
-  }
-
-  /* ---------- mobile full-viewport ---------- */
-  return (
-    <div className="fixed inset-0 bg-black" style={{ height: "100dvh" }}>
-      {screen}
       <ToastContainer />
       <FloatUpStyle />
     </div>
@@ -1054,7 +1079,7 @@ function FloatUpStyle() {
   );
 }
 
-function RailBtn({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick?: () => void }) {
+function RailBtn({ icon, label, action, onClick }: { action?: string; icon: React.ReactNode; label: string; onClick?: () => void }) {
   // Scale-pop the count whenever it changes (like/save), but not on first mount.
   const [pop, setPop] = useState(false);
   const prevLabel = useRef(label);
@@ -1066,7 +1091,7 @@ function RailBtn({ icon, label, onClick }: { icon: React.ReactNode; label: strin
     return () => clearTimeout(t);
   }, [label]);
   return (
-    <button onClick={(e) => { e.stopPropagation(); onClick?.(); }} className="flex flex-col items-center gap-[3px] text-white active:scale-90 transition">
+    <button aria-label={action && `${action}, ${label}`} onClick={(e) => { e.stopPropagation(); onClick?.(); }} className="flex flex-col items-center gap-[3px] text-white active:scale-90 transition">
       {icon}
       <span className={`text-[12px] font-semibold leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] ${pop ? "animate-count-pop" : ""}`}>{label}</span>
     </button>
@@ -1085,69 +1110,44 @@ function NavBtn({ icon, label, active = false, onClick }: { icon: React.ReactNod
 /* ---------- Nat-Friedman-style personal site ---------- */
 
 const A = ({ href, children }: { href: string; children: React.ReactNode }) => (
-  <a
-    href={href}
-    className="text-[#0000EE] underline visited:text-[#551A8B]"
-    target={href.startsWith("/") ? undefined : "_blank"}
-    rel={href.startsWith("/") ? undefined : "noopener noreferrer"}
-  >
+  <a href={href} className="whitespace-nowrap text-[#0000EE] underline visited:text-[#551A8B]"
+    target="_blank" rel="noopener noreferrer">
     {children}
   </a>
 );
 
 function NatPortfolio() {
-  const blogPosts = [
-    { title: "CLI beats MCP.", date: "Feb 2026", slug: "cli-vs-mcp" },
-    { title: "GEO is SEO for AI search. It's also fake.", date: "Feb 2026", slug: "geo-is-fake" },
-  ];
-
   return (
-    <div className="w-full h-full bg-white overflow-y-auto">
-      <div
-        className="max-w-[560px] mx-auto lg:mx-0 px-8 py-16 lg:pt-0 lg:pb-24 text-black text-[16px] leading-[1.6]"
-        style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
-      >
-        <h1 className="text-[19px] font-bold mb-7">Cole Gottdank</h1>
+    <article className="portfolio">
+      <h1 className="font-bold mb-7">Cole Gottdank</h1>
 
-        <p className="mb-3">Some things about me:</p>
-        <ul className="list-disc pl-10 space-y-[7px] mb-9">
-          <li>Learned to code at 14 writing Minecraft plugins</li>
-          <li>Started as an engineer, ended up in GTM. These days I do growth engineering at <A href="https://mintlify.com">Mintlify</A></li>
-          <li>Before that I helped take <A href="https://helicone.ai">Helicone</A> from zero to $1M ARR in a year</li>
-          <li>I build everything with <A href="https://github.com/anthropics/claude-code">Claude Code</A> now, including this site</li>
-          <li>Made <A href="https://debateai.org">DebateAI</A> and <A href="https://dailyspud.colegottdank.com">Daily Spud</A></li>
-          <li>Learning to cook the way <A href="https://www.kenjilopezalt.com">Kenji</A> does</li>
-          <li>Into AI agents and 3D printing. Getting better at basketball, slowly</li>
-          <li>Washed up Rocket League grand champ</li>
-          <li>The phone on the left is what happens when I stop doing any of the above</li>
-        </ul>
+      <p className="mb-3">Some things about me:</p>
+      <ul className="list-disc mb-9">
+        <li>I learned to code at 14 writing Minecraft plugins.</li>
+        <li>I went from engineering to go-to-market. Now I do growth engineering at <A href="https://mintlify.com">Mintlify</A>.</li>
+        <li>Before that, I helped take <A href="https://helicone.ai">Helicone</A> from zero to roughly $3.5M in run rate.</li>
+        <li>I live in coding agents. Building them is half the fun, so I&rsquo;ve written a bunch from scratch.</li>
+        <li>I made <A href="https://debateai.org">DebateAI</A>, <A href="https://dailyspud.colegottdank.com">Daily Spud</A>, Relay, <A href="https://heyintern.ai">Hey Intern</A>, and this website.</li>
+        <li>I&rsquo;m into 3D printing.</li>
+        <li>I keep trying to get better at basketball. I keep getting injured.</li>
+        <li>Washed-up Rocket League Grand Champ.</li>
+      </ul>
 
-        <p className="mb-3">Some things I&rsquo;ve written:</p>
-        <ul className="list-disc pl-10 space-y-[7px] mb-9">
-          {blogPosts.map((post) => (
-            <li key={post.slug}>
-              <A href={`/blog/${post.slug}`}>{post.title}</A>{" "}
-              <span className="text-black/50">({post.date})</span>
-            </li>
-          ))}
-        </ul>
-
-        <p className="mb-3">Where to find me:</p>
-        <ul className="list-disc pl-10 space-y-[7px]">
-          <li><A href="https://github.com/colegottdank">GitHub</A></li>
-          <li><A href="https://x.com/coleywoleyyy">Twitter</A></li>
-          <li><A href="https://linkedin.com/in/colegottdank">LinkedIn</A></li>
-        </ul>
-      </div>
-    </div>
+      <p className="mb-3">Where to find me:</p>
+      <ul className="list-disc">
+        <li><A href="https://github.com/colegottdank">GitHub</A></li>
+        <li><A href="https://x.com/coleywoleyyy">Twitter</A></li>
+        <li><A href="https://linkedin.com/in/colegottdank">LinkedIn</A></li>
+      </ul>
+    </article>
   );
 }
 
-// Resolve the lg breakpoint on the client to pick one layout (avoids double-mounting the feed).
+// Resolve the layout breakpoint on the client to pick one layout (avoids double-mounting the feed).
 function useIsDesktop(): boolean | null {
   const [isDesktop, setIsDesktop] = useState<boolean | null>(null);
   useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
+    const mq = window.matchMedia("(min-width: 840px) and (min-height: 540px)");
     const update = () => setIsDesktop(mq.matches);
     update();
     mq.addEventListener("change", update);
@@ -1160,46 +1160,29 @@ export default function Page() {
   const isDesktop = useIsDesktop();
   const [showAbout, setShowAbout] = useState(false);
 
-  // Before the breakpoint resolves, render a neutral white screen (matches both layouts' background).
-  if (isDesktop === null) {
-    return <main className="bg-white" style={{ height: "100dvh" }} />;
-  }
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (showAbout && !isDesktop) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [showAbout, isDesktop]);
 
-  if (isDesktop) {
-    return (
-      <main className="flex h-screen w-full overflow-hidden bg-white overflow-lock justify-center">
-        <div className="flex shrink-0 h-full items-center lg:mr-16 xl:mr-24">
-          <TikTokMobile framed onOpenAbout={() => setShowAbout(true)} />
-        </div>
-        <div className="h-full min-w-0 w-full lg:w-[600px] lg:shrink-0 flex items-center">
-          {/* Match the phone frame's height so the bio's first line aligns with its top edge */}
-          <div className="w-full max-h-full lg:h-[772px] overflow-y-auto">
-            <NatPortfolio />
-          </div>
-        </div>
-      </main>
-    );
-  }
-
-  // Mobile: TikTok is the whole page; the bio lives behind the "About Cole" sheet.
   return (
-    <>
-      <TikTokMobile framed={false} onOpenAbout={() => setShowAbout(true)} />
-      {showAbout && (
-        <div className="fixed inset-0 z-[150] bg-white animate-in slide-in-from-bottom duration-300" style={{ height: "100dvh" }}>
-          <button
-            onClick={() => setShowAbout(false)}
-            className="absolute z-10 flex items-center justify-center w-9 h-9 rounded-full bg-black/5 text-black active:scale-95 transition"
-            style={{ top: "calc(env(safe-area-inset-top, 0px) + 12px)", right: 16 }}
-            aria-label="Close"
-          >
-            <span className="text-2xl leading-none">&times;</span>
-          </button>
-          <div className="w-full h-full overflow-y-auto" style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
-            <NatPortfolio />
-          </div>
+    <main className="homepage">
+      <div className="phone-column">
+        {isDesktop !== null && (
+          <TikTokMobile framed={isDesktop} aboutOpen={!isDesktop && showAbout} onOpenAbout={() => setShowAbout(true)} />
+        )}
+      </div>
+      <NatPortfolio />
+      <dialog ref={dialog} className="about-sheet" aria-label="About Cole" onClose={() => setShowAbout(false)}>
+        <div className="flex justify-end px-4 pt-2">
+          <button onClick={() => dialog.current?.close()} aria-label="Close"
+            className="grid place-items-center size-10 rounded-full bg-black/5 text-2xl">&times;</button>
         </div>
-      )}
-    </>
+        <div className="overflow-y-auto overscroll-contain">
+          {showAbout && <NatPortfolio />}
+        </div>
+      </dialog>
+    </main>
   );
 }

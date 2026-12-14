@@ -157,3 +157,138 @@ button:focus {
   background: #000;
   color: #fff;
 }
+
+/* The bio scrolls with the page. Only the phone has its own snap scroller. */
+.homepage {
+  --phone-height: clamp(506px, 92dvh, 772px);
+  --gutter: max(16px, (100dvh - var(--phone-height)) / 2);
+  --phone-width: clamp(306px, calc(var(--phone-height) * .47), 356px);
+}
+.homepage > .portfolio { display: none; }
+.phone { width: var(--phone-width); height: var(--phone-height); }
+.portfolio {
+  font: 17px/1.5 "Times New Roman", Times, serif;
+  color: #111;
+  overflow-wrap: anywhere;
+}
+.portfolio ul { padding-left: 2em; }
+.portfolio li { margin-top: 0; margin-bottom: 10px; }
+.portfolio li:last-child { margin-bottom: 0; }
+.portfolio h1 { font-size: 21px; line-height: 1.25; }
+@media (min-width: 840px) and (min-height: 540px) {
+  .homepage {
+    display: grid;
+    grid-template-columns: var(--phone-width) minmax(0, 524px);
+    gap: clamp(40px, 8vw, 116px);
+    justify-content: center;
+    align-items: start;
+    padding: var(--gutter) clamp(24px, 4vw, 64px);
+  }
+  .phone-column { position: sticky; top: var(--gutter); }
+  .homepage > .portfolio { display: block; padding-top: 3px; }
+}
+@media (max-height: 760px) {
+  .homepage > .portfolio { font-size: 16px; line-height: 1.48; }
+  .homepage > .portfolio :is(h1, ul:not(:last-child)) { margin-bottom: 22px; }
+  .homepage > .portfolio li { margin-bottom: 8px; }
+}
+.about-sheet[open] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.about-sheet .portfolio {
+  margin: auto;
+  max-width: 560px;
+  padding: 4px 24px calc(32px + env(safe-area-inset-bottom));
+}
+.feed-header {
+  position: absolute;
+  z-index: 30;
+  inset: calc(env(safe-area-inset-top) + 8px) max(8px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: white;
+  text-shadow: 0 1px 4px #0009;
+}
+.feed-header.framed { inset: 40px 6px auto; justify-content: center; }
+.about-link {
+  background: #0005;
+  border: 1px solid #fff5;
+  padding: 7px 11px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 100px;
+}
+.sound-toggle { width: 40px; height: 40px; display: grid; place-items: center; filter: drop-shadow(0 1px 3px #0009); }
+.framed .sound-toggle { position: absolute; right: 0; }
+.framed { height: 40px; }
+.actions, .details { text-shadow: 0 1px 4px #000c; }
+.actions > button { min-width: 42px; }
+.details { overflow-wrap: anywhere; }
+.caption:has(button[aria-expanded="true"]) {
+  background: #0009;
+  border-radius: 8px;
+  padding: 6px;
+  margin: -6px;
+}
+.feed { scrollbar-width: none; container-type: size; }
+@media (max-width: 359px) {
+  .about-link { font-size: 12px; padding: 6px; }
+  .feed-header > div { gap: 10px; }
+  .feed-header span { font-size: 14px; }
+}
+@media (max-height: 660px) {
+  .actions { gap: 8px; }
+  .actions > button > svg { width: 28px; height: 28px; }
+}
+@media (max-height: 480px) {
+  .actions { bottom: 10px; right: max(8px, env(safe-area-inset-right)); gap: 5px; }
+  .actions > button > svg { width: 23px; height: 23px; }
+  .actions img { width: 34px; height: 34px; }
+  .actions .disc { display: none; }
+  .bottom-nav { height: 50px; }
+  .details { left: max(12px, env(safe-area-inset-left)); max-width: 52%; }
+}
+@media (max-height: 375px) {
+  .actions { flex-direction: row; top: 52px; bottom: auto; }
+  .details { max-width: 78%; }
+}
+button:enabled { cursor: pointer; }
+button:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .disc > div, .animate-tab-overlay, .animate-count-pop { animation: none; }
+}
+.seek {
+  appearance: none;
+  position: absolute;
+  z-index: 21;
+  inset: auto 0 0;
+  width: 100%;
+  height: 14px;
+  cursor: pointer;
+  background: linear-gradient(#fff,#fff) left center no-repeat,
+              linear-gradient(#ffffff50,#ffffff50) left center no-repeat;
+}
+.seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: white;
+  opacity: 0;
+}
+.seek:is(.visible-handle, :focus-visible, :active)::-webkit-slider-thumb { opacity: 1; }
+.portrait-backdrop { display: none; }
+@container (min-aspect-ratio: 4 / 5) {
+  .feed video { object-fit: contain; }
+  .feed .portrait-backdrop { display: block; }
+}

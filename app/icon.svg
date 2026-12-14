@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect width="16" height="16" rx="3.5" fill="#101013"/>
+  <defs>
+    <path id="c" d="M5 3h6v1h1v1h1v2h-3V6H6v4h4V9h3v2h-1v1h-1v1H5v-1H4v-1H3V5h1V4h1z"/>
+  </defs>
+  <use href="#c" x="-1" y="-1" fill="#25f4ee"/>
+  <use href="#c" x="1" y="1" fill="#fe2c55"/>
+  <use href="#c" fill="white"/>
+</svg>

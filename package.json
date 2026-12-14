@@ -9,7 +9,7 @@
     "start": "next start",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "eslint",
-    "capture": "npx ts-node scripts/capture-screenshot.ts"
+    "capture": "node --experimental-strip-types scripts/capture-screenshot.ts"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.1",

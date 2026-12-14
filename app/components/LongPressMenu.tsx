@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { X, Heart, Bookmark, Share2, Flag, EyeOff, Link2, Gauge } from "lucide-react";
+import { useState } from "react";
+import { Heart, Bookmark, Share2, Flag, EyeOff, Link2, Gauge } from "lucide-react";
 import { Video, shareUrl } from "@/lib/api-client";
 import { toast } from "./Toast";
 
@@ -13,6 +13,7 @@ interface LongPressMenuProps {
   onSave: () => void;
   onShare: () => void;
   onReport: () => void;
+  onHide: () => void;
   onPlaybackRateChange?: (rate: number) => void;
   playbackRate?: number;
   isLiked: boolean;
@@ -27,6 +28,7 @@ export function LongPressMenu({
   onSave,
   onShare,
   onReport,
+  onHide,
   onPlaybackRateChange,
   playbackRate = 1,
   isLiked,
@@ -42,7 +44,7 @@ export function LongPressMenu({
   };
 
   const confirmNotInterested = () => {
-    toast.success("We'll show you fewer videos like this");
+    onHide();
     setShowNotInterestedConfirm(false);
     onClose();
   };
@@ -59,7 +61,7 @@ export function LongPressMenu({
       onClick={onClose}
     >
       <div 
-        className="w-full bg-[#1a1a1a] rounded-t-2xl overflow-hidden animate-in slide-in-from-bottom duration-300"
+        className="w-full bg-[#1a1a1a] rounded-t-2xl max-h-full overflow-y-auto overscroll-contain animate-in slide-in-from-bottom duration-300"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Video Preview Header */}
@@ -111,7 +113,7 @@ export function LongPressMenu({
         ) : showNotInterestedConfirm ? (
           <div className="p-6 text-center">
             <p className="text-white font-semibold mb-2">Not interested?</p>
-            <p className="text-white/60 text-sm mb-4">We'll show you fewer videos like this one.</p>
+            <p className="text-white/60 text-sm mb-4">Hide this video from both feeds for this session?</p>
             <div className="flex gap-3">
               <button 
                 onClick={confirmNotInterested}

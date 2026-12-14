@@ -5,6 +5,7 @@ import { auth as authApi, User } from "@/lib/api-client";
 import { AuthModal } from "./AuthModal";
 
 interface AuthContextValue {
+  modalOpen: boolean;
   user: User | null;
   loading: boolean;
   /** Replace the cached viewer (after login/signup/profile edit). */
@@ -74,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, setUser, login, signup, logout, requireAuth, openAuth }}
+      value={{ user, modalOpen, loading, setUser, login, signup, logout, requireAuth, openAuth }}
     >
       {children}
       <AuthModal
